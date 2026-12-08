@@ -3,7 +3,9 @@ package com.aamsco.awardswithfriends.data.repository
 import android.util.Log
 import com.aamsco.awardswithfriends.BuildConfig
 import com.aamsco.awardswithfriends.util.AppVersionComparator
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +34,8 @@ sealed interface UpdateState {
  */
 @Singleton
 class AppVersionGateRepository @Inject constructor(
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    private val auth: FirebaseAuth
 ) {
     private val currentVersion: String = AppVersionComparator.stripSuffix(BuildConfig.VERSION_NAME)
 
@@ -48,9 +51,25 @@ class AppVersionGateRepository @Inject constructor(
     val dismissedMinimum: StateFlow<String?> = _dismissedMinimum.asStateFlow()
 
     private var registration: ListenerRegistration? = null
+    private var authListenerAttached = false
 
-    /** Idempotent. Attaches the snapshot listener; never removed for the life of the process. */
+    /**
+     * Idempotent. Attaches the snapshot listener and keeps it for the life of the process.
+     *
+     * Firestore tears a listener down permanently after PERMISSION_DENIED, which happens on
+     * builds that start before the public-read rule for this document is deployed. In that case
+     * the listener is re-attached on the next auth state change (e.g. sign-in), when the
+     * authenticated `config/{docId}` rule applies.
+     */
     fun start() {
+        if (!authListenerAttached) {
+            authListenerAttached = true
+            auth.addAuthStateListener { attachListener() }
+        }
+        attachListener()
+    }
+
+    private fun attachListener() {
         if (registration != null) return
         registration = firestore.collection("config")
             .document("appVersions")
@@ -58,6 +77,11 @@ class AppVersionGateRepository @Inject constructor(
                 if (error != null) {
                     // Keep the last known state: never lock users out because of a transient error.
                     Log.w(TAG, "appVersions listener error; keeping last known state", error)
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        // Firestore has already stopped this listener; allow a later re-attach.
+                        registration?.remove()
+                        registration = null
+                    }
                     return@addSnapshotListener
                 }
                 _state.value = resolve(
