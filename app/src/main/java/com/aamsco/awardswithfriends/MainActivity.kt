@@ -27,7 +27,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aamsco.awardswithfriends.data.repository.AppVersionGateRepository
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
+import com.aamsco.awardswithfriends.ui.components.AppUpdateGate
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionOverlay
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
@@ -51,6 +54,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var cloudFunctionsDataSource: CloudFunctionsDataSource
+
+    @Inject
+    lateinit var appVersionGateRepository: AppVersionGateRepository
 
     private val isAuthenticated = MutableStateFlow<Boolean?>(null)
     private val showNotificationOverlay = MutableStateFlow(false)
@@ -88,6 +94,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val authenticated by isAuthenticated.collectAsState()
             val showOverlay by showNotificationOverlay.collectAsState()
+            val updateState by appVersionGateRepository.state.collectAsStateWithLifecycle()
+            val dismissedMinimum by appVersionGateRepository.dismissedMinimum.collectAsStateWithLifecycle()
 
             AwardsWithFriendsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -115,6 +123,14 @@ class MainActivity : ComponentActivity() {
                     if (BuildConfig.IS_DEV_ENV) {
                         DevEnvironmentBanner()
                     }
+
+                    // Last child so it draws above navigation, auth and the dev banner.
+                    // Forced => full-screen blocker; Optional => once-per-launch dialog.
+                    AppUpdateGate(
+                        state = updateState,
+                        dismissedMinimum = dismissedMinimum,
+                        onDismissOptional = appVersionGateRepository::dismissOptional
+                    )
                 }
             }
         }
