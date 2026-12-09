@@ -7,6 +7,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.aamsco.awardswithfriends.MainActivity
 import com.aamsco.awardswithfriends.R
+import com.aamsco.awardswithfriends.util.NotificationChannels
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dagger.hilt.android.AndroidEntryPoint
@@ -74,6 +75,6 @@ class AWFFirebaseMessagingService : FirebaseMessagingService() {
 
     companion object {
         private const val TAG = "AWFMessaging"
-        const val CHANNEL_ID = "competition_updates"
+        const val CHANNEL_ID = NotificationChannels.ALERTS_ID
     }
 }

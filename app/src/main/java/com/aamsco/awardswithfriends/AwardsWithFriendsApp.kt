@@ -4,7 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.aamsco.awardswithfriends.data.repository.AppVersionGateRepository
-import com.aamsco.awardswithfriends.service.AWFFirebaseMessagingService
+import com.aamsco.awardswithfriends.util.NotificationChannels
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -23,13 +23,21 @@ class AwardsWithFriendsApp : Application() {
     }
 
     private fun createNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java)
+        // The old channel was IMPORTANCE_DEFAULT, which never shows a heads-up banner, and Android
+        // never raises an existing channel's importance. Replace it with a high-importance channel,
+        // carrying over only a block the user set on the old one.
+        val legacy = manager.getNotificationChannel(NotificationChannels.LEGACY_ID)
         val channel = NotificationChannel(
-            AWFFirebaseMessagingService.CHANNEL_ID,
-            "Competition Updates",
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationChannels.ALERTS_ID,
+            getString(R.string.notification_channel_alerts_name),
+            NotificationChannels.importanceForAlerts(legacy?.importance)
         ).apply {
-            description = "Notifications about competition activity, winners, and voting"
+            description = getString(R.string.notification_channel_alerts_description)
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
+        // Once deleted, FCM falls back to the manifest default (ALERTS_ID) for pushes that still
+        // name the old channel.
+        if (legacy != null) manager.deleteNotificationChannel(NotificationChannels.LEGACY_ID)
     }
 }

@@ -962,6 +962,33 @@ keep the old fallback channel (L26), and the Profile row ignores a blocked chann
   parse through a `(String) -> String?` lookup so it is a pure function; then test
   `PushTokenManager`'s timeout and retire logic and `NotificationPromptStore`.
 
+#### M37. Pushes never show a heads-up banner
+**Status (9 Dec 2026, night):** fixed in feature/notification-prompt (found in the user's Samsung
+tests: pushes reached the tray, foreground and background, with no banner).
+- **Cause**: `AwardsWithFriendsApp` created `competition_updates` at `IMPORTANCE_DEFAULT`, which
+  never peeks. Both the app-built foreground notification and FCM's background one used it
+  (`dumpsys notification`: importance=3). Android never raises an existing channel's importance,
+  so changing the constant would not help upgraded users.
+- **Fix**: a new channel `awards_alerts` ("Competition alerts", strings in `strings.xml`) at
+  `IMPORTANCE_HIGH` (`util/NotificationChannels.kt`). `AWFFirebaseMessagingService.CHANNEL_ID`
+  and the manifest's `default_notification_channel_id` point at it, and startup deletes
+  `competition_updates`. A user who blocked or quietened the old channel (below DEFAULT) keeps
+  that importance on the new one. 8 unit tests (`NotificationChannelsTest`), including one that
+  the manifest default matches the constant.
+- **Backend**: `functions/src/notifications.ts:12` still sends
+  `android.notification.channelId = "competition_updates"`. FCM 24.1.0
+  (`CommonNotificationBuilder.getOrCreateChannel`, read from the SDK bytecode) uses the requested
+  channel only if `NotificationManager.getNotificationChannel` returns it, which it does not for a
+  deleted channel; it then logs "Notification Channel requested (competition_updates) has not
+  been created by the app. Manifest configuration, or default, value will be used." and uses the
+  manifest default. Checked on an API 36 emulator: a real push from dev naming
+  `competition_updates` posted on `awards_alerts` at importance 4 with a banner. The backend
+  should still switch to `awards_alerts` once this build is out, so new pushes skip the fallback;
+  until every user has updated, old builds without `awards_alerts` fall back to their own
+  manifest default (`competition_updates`), so the switch is safe either way.
+- **Not covered**: Samsung's One UI can turn off pop-ups per app (Settings > Notifications >
+  Notification pop-up style); that is outside the app's control.
+
 ### Low
 
 - **L1** — **Status (9 Dec 2026):** still holds. `AuthRepository.kt:145-155`: `resources.getIdentifier("default_web_client_id", ...)` —

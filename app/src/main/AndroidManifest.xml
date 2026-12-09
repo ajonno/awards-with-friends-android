@@ -43,10 +43,12 @@
             </intent-filter>
         </service>
 
-        <!-- Used by FCM for notifications that arrive while the app is in the background. -->
+        <!-- Used by FCM for notifications that arrive while the app is in the background, and for
+             pushes that name a channel the app does not have (the deleted competition_updates).
+             Must match NotificationChannels.ALERTS_ID (checked by NotificationChannelsTest). -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="competition_updates" />
+            android:value="awards_alerts" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_notification" />

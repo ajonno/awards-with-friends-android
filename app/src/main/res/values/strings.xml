@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Awards With Friends</string>
+    <string name="notification_channel_alerts_name">Competition alerts</string>
+    <string name="notification_channel_alerts_description">Winners announced, voting closing, new ceremonies and friends joining your competitions</string>
 </resources>
