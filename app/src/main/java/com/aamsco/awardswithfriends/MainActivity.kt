@@ -27,15 +27,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
-import com.aamsco.awardswithfriends.ui.components.NotificationPermissionOverlay
+import com.aamsco.awardswithfriends.ui.components.NotificationPermissionSheet
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
+import com.aamsco.awardswithfriends.util.NotificationPromptPolicy
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,13 +56,49 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var cloudFunctionsDataSource: CloudFunctionsDataSource
 
+    @Inject
+    lateinit var notificationPromptStore: NotificationPromptStore
+
     private val isAuthenticated = MutableStateFlow<Boolean?>(null)
-    private val showNotificationOverlay = MutableStateFlow(false)
+    private val showNotificationPrompt = MutableStateFlow(false)
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var notificationPromptJob: Job? = null
+
+    /** shouldShowRequestPermissionRationale just before the last system request (kept across recreation). */
+    private var rationaleBeforeRequest = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { showNotificationOverlay.value = false }
+    ) { granted ->
+        if (!granted) {
+            val rationaleAfter = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            when (NotificationPromptPolicy.classifyDenial(rationaleBeforeRequest, rationaleAfter)) {
+                // The system will not show its dialog again: stop offering a dead-end prompt.
+                NotificationPromptPolicy.DenialOutcome.PERMANENTLY_DENIED ->
+                    notificationPromptStore.markPermanentlyDenied()
+                // First "Don't allow", or Back / tap outside the dialog: treat like "Not now".
+                NotificationPromptPolicy.DenialOutcome.FIRST_DENIAL,
+                NotificationPromptPolicy.DenialOutcome.DISMISSED ->
+                    notificationPromptStore.recordDismissal(System.currentTimeMillis())
+            }
+        }
+        showNotificationPrompt.value = false
+    }
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
+        val wasAuthenticated = isAuthenticated.value
+        val nowAuthenticated = auth.currentUser != null
+        isAuthenticated.value = nowAuthenticated
+
+        if (nowAuthenticated && wasAuthenticated != true) {
+            registerFcmToken()
+            scheduleNotificationPrompt()
+        } else if (!nowAuthenticated) {
+            // Signed out: never leave the prompt (or a pending one) over the login screen.
+            notificationPromptJob?.cancel()
+            showNotificationPrompt.value = false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Install splash screen before calling super.onCreate
@@ -66,28 +106,15 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setKeepOnScreenCondition { isAuthenticated.value == null }
 
         super.onCreate(savedInstanceState)
+        rationaleBeforeRequest = savedInstanceState?.getBoolean(KEY_RATIONALE_BEFORE_REQUEST) ?: false
 
         // Listen to auth state changes
-        firebaseAuth.addAuthStateListener { auth ->
-            val wasAuthenticated = isAuthenticated.value
-            val nowAuthenticated = auth.currentUser != null
-            isAuthenticated.value = nowAuthenticated
-
-            if (nowAuthenticated && wasAuthenticated != true) {
-                registerFcmToken()
-                if (needsNotificationPermission()) {
-                    activityScope.launch {
-                        delay(1500)
-                        showNotificationOverlay.value = true
-                    }
-                }
-            }
-        }
+        firebaseAuth.addAuthStateListener(authStateListener)
 
         enableEdgeToEdge()
         setContent {
             val authenticated by isAuthenticated.collectAsState()
-            val showOverlay by showNotificationOverlay.collectAsState()
+            val showPrompt by showNotificationPrompt.collectAsState()
 
             AwardsWithFriendsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -99,14 +126,12 @@ class MainActivity : ComponentActivity() {
                         authenticated?.let { isAuth ->
                             AppNavGraph(isAuthenticated = isAuth)
 
-                            if (showOverlay) {
-                                NotificationPermissionOverlay(
-                                    onEnable = {
-                                        launchSystemPermissionRequest()
-                                    },
-                                    onDismiss = {
-                                        showNotificationOverlay.value = false
-                                    }
+                            // Inside the auth `let` on purpose: never composed before auth state is known, and
+                            // only for a signed-in user (the login screen never gets the prompt).
+                            if (isAuth && showPrompt) {
+                                NotificationPermissionSheet(
+                                    onTurnOn = ::onTurnOnNotifications,
+                                    onNotNow = ::onNotNowNotifications
                                 )
                             }
                         }
@@ -120,26 +145,72 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // The system dialog can outlive a rotation; keep the snapshot for its result callback.
+        outState.putBoolean(KEY_RATIONALE_BEFORE_REQUEST, rationaleBeforeRequest)
+    }
+
     override fun onResume() {
         super.onResume()
-        // Show overlay on resume if permission still needed (e.g. returning from app restart while logged in)
-        if (isAuthenticated.value == true && needsNotificationPermission()) {
-            showNotificationOverlay.value = true
+        // Only ever hides here (e.g. the user granted the permission in system Settings). It never
+        // shows the prompt: the system permission dialog pauses and resumes this activity, and
+        // showing on resume would re-open the prompt before the result callback has run.
+        if (showNotificationPrompt.value && !shouldShowNotificationPrompt()) {
+            showNotificationPrompt.value = false
         }
     }
 
-    private fun needsNotificationPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+    override fun onDestroy() {
+        firebaseAuth.removeAuthStateListener(authStateListener)
+        notificationPromptJob?.cancel()
+        super.onDestroy()
+    }
+
+    /** Shown once per launch/sign-in, after a short delay so it doesn't fight the first screen's entrance. */
+    private fun scheduleNotificationPrompt() {
+        notificationPromptJob?.cancel()
+        notificationPromptJob = lifecycleScope.launch {
+            delay(NOTIFICATION_PROMPT_DELAY_MS)
+            if (shouldShowNotificationPrompt()) showNotificationPrompt.value = true
+        }
+    }
+
+    private fun shouldShowNotificationPrompt(): Boolean {
+        val sdkInt = Build.VERSION.SDK_INT
+        val requiresRuntimePermission = sdkInt >= Build.VERSION_CODES.TIRAMISU
+        val granted = !requiresRuntimePermission ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
+        val rationale = requiresRuntimePermission &&
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        return NotificationPromptPolicy.shouldShow(
+            NotificationPromptPolicy.Input(
+                sdkInt = sdkInt,
+                isAuthenticated = isAuthenticated.value == true,
+                isPermissionGranted = granted,
+                wasPermanentlyDenied = notificationPromptStore.wasPermanentlyDenied,
+                shouldShowRationale = rationale,
+                lastDismissedAtMillis = notificationPromptStore.lastDismissedAtMillis,
+                dismissCount = notificationPromptStore.dismissCount,
+                nowMillis = System.currentTimeMillis()
+            )
+        )
     }
 
-    private fun launchSystemPermissionRequest() {
+    private fun onTurnOnNotifications() {
+        showNotificationPrompt.value = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Compared with the value in the result callback to tell a real denial from Back.
+            rationaleBeforeRequest =
+                shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            showNotificationOverlay.value = false
         }
+    }
+
+    private fun onNotNowNotifications() {
+        notificationPromptStore.recordDismissal(System.currentTimeMillis())
+        showNotificationPrompt.value = false
     }
 
     private fun registerFcmToken() {
@@ -156,6 +227,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        private const val NOTIFICATION_PROMPT_DELAY_MS = 1_500L
+        private const val KEY_RATIONALE_BEFORE_REQUEST = "rationaleBeforeRequest"
     }
 }
 
