@@ -53,12 +53,14 @@ class PushTokenManager @Inject constructor(
 
     /**
      * Starts [registerCurrentToken] without waiting for it. Failures are logged. Use where the
-     * caller must not be held up by the retries, such as the end of a sign-up.
+     * caller must not be held up by the retries, such as the end of a sign-up or MainActivity's
+     * sign-in listener (whose scope must not outlive the Activity, CODE_REVIEW.md H2).
      */
     fun registerCurrentTokenInBackground() {
         backgroundScope.launch {
             try {
                 registerCurrentToken()
+                Log.d(TAG, "FCM token registration finished")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

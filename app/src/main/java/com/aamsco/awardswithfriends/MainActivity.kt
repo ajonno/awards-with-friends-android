@@ -44,10 +44,7 @@ import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
 import com.aamsco.awardswithfriends.util.NotificationPromptPolicy
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -72,7 +69,6 @@ class MainActivity : ComponentActivity() {
 
     private val isAuthenticated = MutableStateFlow<Boolean?>(null)
     private val showNotificationPrompt = MutableStateFlow(false)
-    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var notificationPromptJob: Job? = null
 
     /** shouldShowRequestPermissionRationale just before the last system request (kept across recreation). */
@@ -298,17 +294,15 @@ class MainActivity : ComponentActivity() {
         showNotificationPrompt.value = false
     }
 
+    /**
+     * Sends this device's push token to the signed-in account. It also turns FCM auto-init back
+     * on: the old Profile switch could persist it as off, and that switch is gone (M13).
+     *
+     * It runs in [PushTokenManager]'s own scope, not one tied to this Activity: a failed send is
+     * retried for a while (M23), and the retries must not keep a destroyed Activity alive (H2).
+     */
     private fun registerFcmToken() {
-        activityScope.launch {
-            try {
-                // Also turns FCM auto-init back on: the old Profile switch could persist it as
-                // off, and that switch is gone (CODE_REVIEW.md M13).
-                pushTokenManager.registerCurrentToken()
-                Log.d(TAG, "FCM token registered")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to register FCM token", e)
-            }
-        }
+        pushTokenManager.registerCurrentTokenInBackground()
     }
 
     companion object {
