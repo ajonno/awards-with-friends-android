@@ -92,6 +92,73 @@ Sign-out (the token removal, the 5 s timeout and the retire fallback) was not ru
 Line numbers in the findings updated on 9 Dec (evening) refer to `c6fa749`. Older `MainActivity.kt`
 citations elsewhere in this file predate the push-fix merge and are about 25 lines low.
 
+**Update, 10 Dec 2026, at `f63f3e4`: interrupted deletion (M43) and the sign-out race (L55).**
+A review of `b17ab01` found that a deletion the server finished could be undone at the next
+launch. It reproduced on the Samsung against DEV and is fixed in the app (`cf251e2`, `f63f3e4`).
+- **Repro at `b17ab01` (t7):** Delete Account, then the app force-stopped 4 s after the final
+  confirm. 60 s later `users/{uid}` and the Auth user were gone. On relaunch the app showed the
+  signed-in Home screen, logged "FCM token sent to the signed-in account" about 6 s later, and
+  develop's `updateFcmToken` re-created `users/{uid}` with the email, name and one token while
+  Auth still said user-not-found (M43 by M38's path). The orphan was deleted by hand.
+- **Fix:**
+  - Before the deletion request, a marker (uid, start time) is saved with `commit()` to
+    `pending_account_deletion.xml`, excluded from backup and device transfer. If it can't be
+    saved, the server is not asked.
+  - While the marker names the signed-in account, no token is sent. Every send goes through
+    `TokenRegistrationGuard`, which checks before each attempt, after each retry wait and again
+    inside one lock.
+  - A send already under way is not cancelled (cancelling a coroutine does not recall a request on
+    the wire): a deletion waits up to 10 s for it, a sign-out up to 2 s.
+  - At start-up, at sign-in and after a failed or cancelled deletion, `PendingDeletionPolicy`
+    settles the marker with `reload()`:
+    - "user not found": sign out on this device only and clear it;
+    - the account still exists: stay blocked until 5 minutes after the deletion started, because
+      the server may still be deleting (t9 existed at relaunch and was gone 33 s later); then clear
+      it and register the token. This replaces the review's "clear the marker and allow";
+    - any other answer, offline included: stay blocked. Checks repeat 5-60 s apart for about
+      5.5 minutes, then again at the next start or sign-in.
+  - `signOut()` blocks the account from its start, so a waking retry can't put the token back
+    after `removeFcmToken` (L55, narrowed).
+  - `AccountDeletion.run` owns the order: block, delete, sign out, end the block, and settle later
+    on any error or cancellation. Every step is a required argument, and its tests fail if a step
+    is dropped or moved.
+- **Device results with the fix** (Samsung, DEV, develop `126e141`). t8-t10 ran on an incremental
+  build of `cf251e2`'s logic from before the compiler workaround; t11 and the Alba checks marked
+  "final" ran on the `f63f3e4` APK:
+  - t8: killed 4 s after the final confirm, relaunched 60 s later. The app found the account gone
+    and was on Login about 1 s after relaunch. No token was sent, `users/{uid}` stayed absent for
+    the whole 120 s poll, and the marker was cleared.
+  - t9: killed 4 s in, relaunched 5 s later while the server was still deleting. It logged
+    "account EXISTS, sending stays blocked" at about +2, +7 and +18 s. The server removed
+    `users/{uid}` at about +18 s, before the Auth user (the window a token send would have
+    re-created it in), and the app signed out at +33 s. No token was sent; `users/{uid}` stayed
+    absent to the end of the 120 s poll, about 85 s after Login.
+  - t10: a normal deletion reached Login after 51 s; profile and Auth user absent at +0, +30 and
+    +60 s; marker cleared.
+  - t11 (final): killed 4 s after the final confirm, relaunched 65 s later. The app signed out
+    to Login about 2 s after relaunch, sent no token, and `users/{uid}` was absent in all 40
+    reads over 120 s; the marker was cleared.
+  - Sign-ups: t7 (at `b17ab01`) had no token at +0 and +3 s and one from +6 s; t8-t11 each had
+    one from the first read that found the profile (+3 s) to +45 s.
+  - Alba: on the final build, 1 token after the reinstall, 0 after sign-out, 1 after signing in
+    again and still 1 after 20 s, name kept (the same 1, 0, 1 on the earlier build).
+  - Not run on a device: an offline relaunch (unit-tested only), the 5-minute "still exists"
+    path, and Google sign-in.
+- **Checks:** 185 unit tests pass (131 before; new: `TokenRegistrationGuardTest` 17,
+  `RegisterTokenGuardedTest` 10, `PendingDeletionPolicyTest` 21, and 6 in `AccountDeletionTest`).
+  The default-sleep test in `RetryWithDelaysTest` now measures the wait (low (b) of the
+  `b17ab01` review). Removing the guard fails tests: 10 with `isBlocked` always false, 3 without the
+  check at send time, 3 without the check after a retry wait, 6 without the block-first step, 4
+  without settle-later, 2 with the block ended before the sign-out, and 5 without the 5-minute
+  window. `assembleDevDebug` and `lintDevDebug` pass (lint 0 errors, 71 warnings, none new).
+- **Compiler crash:** the first full build with the new files crashed Kotlin 2.0.21's IR
+  lowering on `RetryWithDelays.kt`'s `sleep = { delay(it) }` default, unchanged since
+  `960f648`; the three builds before it were incremental and hid it. The cause is unexplained;
+  `sleep` is now nullable and the new code passes its sleeps explicitly.
+- **Status changes:** M43 fixed in the app (residuals in its entry); L55 narrowed; M38's client
+  part done (the backend check is still needed); H2's "loop that sign-out and deletion cannot
+  cancel" no longer holds.
+
 **Full review refresh, 10 Dec 2026, at `39005f8`.** Branch `fix/signup-token-and-delete-account`.
 Commits since `c6fa749`:
 - `030ffa0` added the 9 Dec (evening) review; `1b49551` fixed sign-out for the next account (H9);
@@ -305,7 +372,7 @@ the destroyed Activity); `95e948a` removed `activityScope`, and registration now
 `PushTokenManager`'s process-wide scope. On the Samsung it ran on two launches and the test account
 kept one token. Still open, as Area A wrote it: every recreation re-runs registration and
 `scheduleNotificationPrompt()`, now as an unowned loop that sign-out and deletion cannot cancel
-(L55); sign-up and Google sign-in start two loops for one account (harmless, `arrayUnion`); each
+(L55; since `f63f3e4` they block it instead); sign-up and Google sign-in start two loops for one account (harmless, `arrayUnion`); each
 call sets `isAutoInitEnabled = true`; "Shown once per launch/sign-in" still means once per Activity
 instance. No longer applies: the unused `authStateFlow` point (`ProfileViewModel.kt:47` uses it).
 Cites: `MainActivity.kt:101-114, 241-248, 296-305`, `PushTokenManager.kt:34, 45-70, 123`.
@@ -360,7 +427,8 @@ true there; on DEV a sign-out took the test account from one token to none. PROD
 neither, so every PROD sign-out falls back to `deleteToken()`. The deletion part is fixed: the
 server deletes `users/{uid}` with its tokens, so the client rightly neither removes nor retires the
 token first. Still open: shipping develop to PROD, the offline case (M21), registration racing
-sign-out (L55) and re-creation after deletion (M38). Cites: `AuthRepository.kt:115-125`
+sign-out (L55, narrowed in `f63f3e4`) and re-creation after deletion (M38, client part done in
+`f63f3e4`). Cites: `AuthRepository.kt:115-125`
 (`:120-121`), `PushTokenManager.kt:90-116` (`:109-110`), `AccountDeletion.kt:9-13, 45`; develop
 `users.ts:187-218, 347-353`, `notifications.ts:93, 110, 198-235`; main `notifications.ts:143`.
 
@@ -443,7 +511,8 @@ tap is ignored, and sign-out and deletion block each other. Since `39005f8` only
 counts as a finished deletion (L63). On the Samsung against DEV, six deletions removed both the Auth
 user and `users/{uid}`, in about 45, 25, 28, 25, 23 and 45-51 s, and nothing re-created them. Open
 on the backend and around it: the full scan against the 60 s timeout (H10), success when
-`auth.deleteUser` fails (L65), re-creation by `updateFcmToken` (M38), an interrupted deletion (M43),
+`auth.deleteUser` fails (L65), re-creation by `updateFcmToken` (M38), an interrupted deletion (M43,
+fixed in the app in `f63f3e4`),
 and `notificationLogs` retention and the missing web deletion route (L64). Cites:
 `ProfileScreen.kt:34-36, 209-233, 281-347`, `ProfileViewModel.kt:36-37, 58-62, 69-93`,
 `AccountDeletion.kt:26-46, 48-57`, `AuthRepository.kt:133-161`, `SignOutState.kt:30-47`,
@@ -889,6 +958,13 @@ coroutine per drag event. Cites: `CeremonyDetailScreen.kt:718-910` (`:788-794`),
   `Modifier.anchoredDraggable` or a single `draggable` state instead of per-event coroutines.
 
 #### M16. Test coverage
+**Update (10 Dec 2026, `f63f3e4`):** added `TokenRegistrationGuardTest` (17),
+`RegisterTokenGuardedTest` (10), `PendingDeletionPolicyTest` (21) and 6 order tests in
+`AccountDeletionTest`, for 185. The uid and pending-deletion checks on token sends are now
+tested through `registerTokenGuarded`, and removing them fails tests. Still untested:
+`PushTokenManager` and `AuthRepository` themselves (`PendingDeletionPrefs`, the `reload()` mapping
+and which calls go through the guard), except where `AccountDeletion.run`'s required steps enforce
+the order. `RetryWithDelaysTest`'s default-sleep test now measures the wait.
 **Status (10 Dec 2026, `39005f8`):** partly fixed. Added since `c6fa749`: `SignOutStateTest` (9),
 `CompetitionLoaderTest` (13), `NotificationChannelsTest` (8), `UserProfileFieldsTest` (14),
 `RetryWithDelaysTest` (8) and `AccountDeletionTest` (11; the five added in `39005f8` test the pure
@@ -1145,7 +1221,8 @@ account, because develop lets any signed-in user read any competition (see M39).
 On DEV no device sign-up lost its token. t2-t6 had exactly one from the first read that found the
 document (+0 s for t4-t6, +3 s for t2 and t3) to +45 s. t1's document had none at +6 s and one from
 +10 s on (registration came 9-11 s after sign-up, cause unknown), so t1 did not have a token
-straight away. develop's `onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
+straight away. Later runs: t7 (`b17ab01`) had none at +0 and +3 s and one from +6 s; t8-t11
+(`cf251e2` and `f63f3e4`) had one from +3 s, the first read that found the document, to +45 s. develop's `onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
 write never touches `fcmTokens`, and registration follows it, retrying after 2, 5 and 15 s while the
 same uid is signed in. `b3f3171` fixed the profile write itself. At `960f648` it was a transaction:
 when the backend created the document between its read and its commit, develop's rules refused the
@@ -1433,7 +1510,11 @@ tests: pushes reached the tray, foreground and background, with no banner).
   Notification pop-up style); that is outside the app's control.
 
 #### M38. develop's `updateFcmToken` can re-create `users/{uid}` for a deleted account
-**Status (10 Dec 2026, `39005f8`):** new; the interleavings are inferred, not run. Area A; D
+**Status (10 Dec 2026, `f63f3e4`):** client part done: the app blocks token registration from
+before the deletion request until the deletion is settled, across restarts (M43, L55); t8 and t9
+showed no re-creation after a kill. The backend part is open and still needed: another device or
+an app without this fix, still signed in to the deleted account, can re-create the profile.
+**Earlier status (10 Dec 2026, `39005f8`):** new; the interleavings are inferred, not run. Area A; D
 agrees and extends it in M43 (cross-area with H6).
 - develop `users.ts:125-166` (create branch `:156-165`), `:347-363`, `admin.ts:3320, 3335`,
   `functions/node_modules/firebase-functions/lib/common/providers/https.js:328` (v6.6.0);
@@ -1541,7 +1622,24 @@ frozen data is inferred. A consequence of C1 and H4.
   `flatMapLatest`.
 
 #### M43. An interrupted deletion leaves the app signed in as a deleted account, and the client checks only once
-**Status (10 Dec 2026, `39005f8`):** new; the next-launch sequence is inferred. Area D.
+**Status (10 Dec 2026, `f63f3e4`):** fixed in the app. Reproduced at `b17ab01` on the Samsung
+against DEV (t7: the profile came back about 7 s after relaunch). `cf251e2` and `f63f3e4` add the
+persisted pending-deletion block and its settling (see the update at the top). With it, a kill
+followed by a relaunch after 60 s (t8, and t11 on the final build) or after 5 s (t9) left no
+profile behind. Still open:
+- An offline relaunch is unit-tested only.
+- Only token registration is blocked. While a deletion is pending the app stays usable as that
+  account (t9 showed Home for 33 s) and could create or join competitions.
+- The call still runs in `viewModelScope`. A cancelled call is settled in the background, but the
+  user is not told when an interrupted deletion did not finish.
+- After about 5.5 minutes without an answer the checks stop until the next start or sign-in; the
+  block stays.
+- Another device, or an app without this fix, signed in to the deleted account can still
+  re-create the profile: M38's backend check is still needed.
+- If the server deletes `users/{uid}` and then fails before `deleteUser` (H10, L65), the account
+  still exists, so after 5 minutes the app registers again and develop re-creates the profile.
+
+**Earlier status (10 Dec 2026, `39005f8`):** new; the next-launch sequence is inferred. Area D.
 - `ProfileViewModel.kt:83-93` (`viewModelScope`, Activity-scoped per C1), `AccountDeletion.kt:31-45`,
   `AuthRepository.kt:133-161`, `MainActivity.kt:101-114, 303-305`, `PushTokenManager.kt:45-70`;
   firebase-auth 23.2.0 (`FirebaseUser.reload()` and token refresh sign out on 17005, 17011 and
@@ -2004,8 +2102,13 @@ frozen data is inferred. A consequence of C1 and H4.
 *Low findings added in the review refresh of 10 Dec 2026:*
 
 - **L55** — Token registration is not ordered against sign-out; an in-flight or waking attempt can
-  put the token back. **Status (10 Dec 2026, `39005f8`):** new; all interleavings inferred, not
-  run. Area A.
+  put the token back. **Status (10 Dec 2026, `f63f3e4`):** narrowed. `signOut()` blocks sends to the
+  account from its start and waits up to 2 s for a send under way; waiting retries stop at their
+  next check, and every send re-checks inside one lock. Still open: a send on the wire for more
+  than 2 s can land after the removal, and `retireToken()` is still not awaited, so a quick
+  re-sign-in can still race it. Unit-tested (`TokenRegistrationGuardTest`,
+  `RegisterTokenGuardedTest`); on the Samsung Alba's token went 1 to 0 to 1.
+  **Earlier status (10 Dec 2026, `39005f8`):** new; all interleavings inferred, not run. Area A.
   - `PushTokenManager.kt:45-81, 90-116`, `RetryWithDelays.kt:23-33`, `AuthRepository.kt:115-125`,
     `MainActivity.kt:101-108, 303-305`; develop `users.ts:145-166, 187-218`.
   - **What**: the retries do stop when another account signs in (the uid check runs after each
@@ -2222,7 +2325,9 @@ frozen data is inferred. A consequence of C1 and H4.
   per process, not per Activity) and H8 (server-side entitlement).
 - **Make deletion robust (M43, L55, L64).** Persist a pending-deletion marker, cancel and
   serialize token registration around sign-out and deletion, scrub or disclose `notificationLogs`,
-  and publish a web deletion route for Play.
+  and publish a web deletion route for Play. *(10 Dec, `f63f3e4`: the marker and the blocking of
+  token sends around deletion and sign-out are done in the app. Open: await `deleteToken()`,
+  tell the user when an interrupted deletion did not finish, M38's backend check, and L64.)*
 - **Finish the push lifecycle (M20, M21, M22).** Check `awards_alerts` in the Profile row, retry
   the retire after an offline sign-out, and clear the tray and the pending route on sign-out and
   deletion.
@@ -2265,7 +2370,7 @@ frozen data is inferred. A consequence of C1 and H4.
 7. **Compliance and security (H6, M6, M7, M8)**: in-app account deletion, validate trailer ids,
    strip logs, trim keep rules, exclude auth prefs from backup.
    *10 Dec: in-app account deletion is done in the app (H6). The backend still needs H10, L65
-   and M38, and M43 and L64 remain open.*
+   and M38, and M43 and L64 remain open.* *(Later on 10 Dec, `f63f3e4`: M43 is fixed in the app.)*
 8. **Dependencies (M9)**: new Compose BOM, non-KTX Firebase artifacts, Coil 3, Kotlin/Hilt bumps,
    `compilerOptions`, Gradle caching.
 9. **Consolidate update prompts (M2, M1)**: the gate is now merged, so retire the Play Store
