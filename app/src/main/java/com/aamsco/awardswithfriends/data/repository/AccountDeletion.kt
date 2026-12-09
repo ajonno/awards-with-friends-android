@@ -44,4 +44,15 @@ object AccountDeletion {
         }
         signOutLocally()
     }
+
+    /** Firebase Auth's error code for a user that no longer exists. */
+    const val USER_NOT_FOUND_ERROR_CODE = "ERROR_USER_NOT_FOUND"
+
+    /**
+     * True only for Firebase Auth's "user not found" error code, the one answer that proves the
+     * account is gone. A disabled account, an expired or revoked session and every other code
+     * (or none) mean the account and its data may still exist, so they must not count as a
+     * finished deletion.
+     */
+    fun isAccountGoneErrorCode(errorCode: String?): Boolean = errorCode == USER_NOT_FOUND_ERROR_CODE
 }

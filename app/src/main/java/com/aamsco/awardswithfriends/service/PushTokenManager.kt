@@ -49,6 +49,7 @@ class PushTokenManager @Inject constructor(
             val token = messaging.token.await()
             cloudFunctionsDataSource.updateFcmToken(token)
         }
+        Log.d(TAG, "FCM token sent to the signed-in account")
     }
 
     /**
@@ -60,7 +61,6 @@ class PushTokenManager @Inject constructor(
         backgroundScope.launch {
             try {
                 registerCurrentToken()
-                Log.d(TAG, "FCM token registration finished")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

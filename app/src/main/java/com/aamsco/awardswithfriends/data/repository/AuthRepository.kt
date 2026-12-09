@@ -11,11 +11,11 @@ import com.aamsco.awardswithfriends.data.source.FirestoreDataSource
 import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
@@ -141,8 +141,14 @@ class AuthRepository @Inject constructor(
     // ==================== Helpers ====================
 
     /**
-     * True if the server no longer has the signed-in Auth user. Throws when that cannot be told,
-     * for example offline.
+     * True if the server no longer has the signed-in Auth user. Only Firebase's "user not found"
+     * counts: a disabled account or a revoked or expired session may still have all its data
+     * (see [AccountDeletion.isAccountGoneErrorCode]). Throws when it cannot be told, for example
+     * offline.
+     *
+     * If nobody is signed in any more, the SDK has already signed the user out after an auth
+     * error. That counts as gone, because the app is signed out either way and an error shown
+     * then would sit on a Profile screen nobody can see.
      */
     private suspend fun isCurrentAccountGone(): Boolean {
         val user = auth.currentUser ?: return true
@@ -150,7 +156,7 @@ class AuthRepository @Inject constructor(
             user.reload().await()
             false
         } catch (e: FirebaseAuthInvalidUserException) {
-            true
+            AccountDeletion.isAccountGoneErrorCode(e.errorCode)
         }
     }
 
@@ -203,9 +209,10 @@ class AuthRepository @Inject constructor(
                 photoUrl = user.photoUrl?.toString()
             )
         )
-        val now = Timestamp.now()
-        if (!snapshot.exists()) data["createdAt"] = now
-        data["updatedAt"] = now
+        // Server time, not the device clock. If the backend created the document between the
+        // read and this write, createdAt moves by about the gap between them (a second or so).
+        if (!snapshot.exists()) data["createdAt"] = FieldValue.serverTimestamp()
+        data["updatedAt"] = FieldValue.serverTimestamp()
         val confirmed = withTimeoutOrNull(PROFILE_WRITE_TIMEOUT_MS) {
             userDoc.set(data, SetOptions.merge()).await()
             true

@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -306,7 +305,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val TAG = "MainActivity"
         private const val NOTIFICATION_PROMPT_DELAY_MS = 1_500L
         private const val KEY_RATIONALE_BEFORE_REQUEST = "rationaleBeforeRequest"
         private const val KEY_REQUEST_STARTED_AT = "requestStartedAtElapsed"

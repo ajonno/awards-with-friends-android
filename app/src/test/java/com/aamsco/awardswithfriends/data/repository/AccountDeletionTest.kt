@@ -3,7 +3,9 @@ package com.aamsco.awardswithfriends.data.repository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -149,5 +151,34 @@ class AccountDeletionTest {
 
         assertEquals("cancelled", caught?.message)
         assertEquals(listOf("delete", "check"), events)
+    }
+
+    @Test
+    fun `user not found counts as gone`() {
+        assertTrue(AccountDeletion.isAccountGoneErrorCode("ERROR_USER_NOT_FOUND"))
+        assertTrue(AccountDeletion.isAccountGoneErrorCode(AccountDeletion.USER_NOT_FOUND_ERROR_CODE))
+    }
+
+    @Test
+    fun `a disabled account does not count as gone`() {
+        assertFalse(AccountDeletion.isAccountGoneErrorCode("ERROR_USER_DISABLED"))
+    }
+
+    @Test
+    fun `an expired or revoked session does not count as gone`() {
+        assertFalse(AccountDeletion.isAccountGoneErrorCode("ERROR_USER_TOKEN_EXPIRED"))
+        assertFalse(AccountDeletion.isAccountGoneErrorCode("ERROR_INVALID_USER_TOKEN"))
+    }
+
+    @Test
+    fun `a missing error code does not count as gone`() {
+        assertFalse(AccountDeletion.isAccountGoneErrorCode(null))
+        assertFalse(AccountDeletion.isAccountGoneErrorCode(""))
+    }
+
+    @Test
+    fun `the check is exact`() {
+        assertFalse(AccountDeletion.isAccountGoneErrorCode("error_user_not_found"))
+        assertFalse(AccountDeletion.isAccountGoneErrorCode(" ERROR_USER_NOT_FOUND"))
     }
 }
