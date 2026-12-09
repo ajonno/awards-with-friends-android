@@ -239,4 +239,278 @@ class NotificationPromptPolicyTest {
             NotificationPromptPolicy.classifyDenial(true, true)
         )
     }
+
+    @Test
+    fun `isSilentDenial true for false-false result within threshold`() {
+        assertTrue(NotificationPromptPolicy.isSilentDenial(false, false, 0L))
+        assertTrue(
+            NotificationPromptPolicy.isSilentDenial(
+                false,
+                false,
+                NotificationPromptPolicy.SILENT_DENIAL_MAX_MILLIS - 1
+            )
+        )
+    }
+
+    @Test
+    fun `isSilentDenial false at or after threshold`() {
+        assertFalse(
+            NotificationPromptPolicy.isSilentDenial(
+                false,
+                false,
+                NotificationPromptPolicy.SILENT_DENIAL_MAX_MILLIS
+            )
+        )
+        assertFalse(NotificationPromptPolicy.isSilentDenial(false, false, 5_000L))
+    }
+
+    @Test
+    fun `isSilentDenial false when rationale was or became true`() {
+        assertFalse(NotificationPromptPolicy.isSilentDenial(true, false, 10L))
+        assertFalse(NotificationPromptPolicy.isSilentDenial(false, true, 10L))
+        assertFalse(NotificationPromptPolicy.isSilentDenial(true, true, 10L))
+    }
+
+    @Test
+    fun `isSilentDenial false for negative elapsed time`() {
+        assertFalse(NotificationPromptPolicy.isSilentDenial(false, false, -1L))
+    }
+
+    @Test
+    fun `classifyDenial fast false-false result is permanent`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.PERMANENTLY_DENIED,
+            NotificationPromptPolicy.classifyDenial(false, false, 50L)
+        )
+    }
+
+    @Test
+    fun `classifyDenial slow false-false result is dismissed`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.DISMISSED,
+            NotificationPromptPolicy.classifyDenial(
+                false,
+                false,
+                NotificationPromptPolicy.SILENT_DENIAL_MAX_MILLIS
+            )
+        )
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.DISMISSED,
+            NotificationPromptPolicy.classifyDenial(false, false, 3_000L)
+        )
+    }
+
+    @Test
+    fun `classifyDenial without elapsed time keeps old behaviour`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.DISMISSED,
+            NotificationPromptPolicy.classifyDenial(false, false)
+        )
+    }
+
+    @Test
+    fun `classifyDenial fast first denial is still first denial`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.FIRST_DENIAL,
+            NotificationPromptPolicy.classifyDenial(false, true, 50L)
+        )
+    }
+
+    @Test
+    fun `classifyDenial fast true-true back out is dismissed`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.DISMISSED,
+            NotificationPromptPolicy.classifyDenial(true, true, 50L)
+        )
+    }
+
+    @Test
+    fun `classifyDenial true-false is permanent at any speed`() {
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.PERMANENTLY_DENIED,
+            NotificationPromptPolicy.classifyDenial(true, false, 50L)
+        )
+        assertEquals(
+            NotificationPromptPolicy.DenialOutcome.PERMANENTLY_DENIED,
+            NotificationPromptPolicy.classifyDenial(true, false, 5_000L)
+        )
+    }
+
+    @Test
+    fun `silent denial threshold is 500 ms`() {
+        assertEquals(500L, NotificationPromptPolicy.SILENT_DENIAL_MAX_MILLIS)
+    }
+
+    @Test
+    fun `row is On when notifications enabled on API 33 plus`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = true,
+                isPermissionGranted = true,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 36,
+                appNotificationsEnabled = true,
+                isPermissionGranted = true,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row is Turn on for a fresh user on API 33 plus`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.TURN_ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row is Turn on after a first denial`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.TURN_ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 34,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = true
+            )
+        )
+    }
+
+    @Test
+    fun `row is Off when permanently denied`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.OFF,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = true,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row is Turn on when a stale permanent denial has rationale again`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.TURN_ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = true,
+                shouldShowRationale = true
+            )
+        )
+    }
+
+    @Test
+    fun `row is Off when granted but turned off in Settings`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.OFF,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = false,
+                isPermissionGranted = true,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row is On below API 33 when enabled`() {
+        for (sdk in listOf(30, 31, 32)) {
+            assertEquals(
+                "sdkInt $sdk enabled should be ON",
+                NotificationPromptPolicy.SettingsRowState.ON,
+                NotificationPromptPolicy.settingsRowState(
+                    sdkInt = sdk,
+                    appNotificationsEnabled = true,
+                    isPermissionGranted = true,
+                    wasPermanentlyDenied = false,
+                    shouldShowRationale = false
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `row is Off below API 33 when disabled`() {
+        for (sdk in listOf(30, 31, 32)) {
+            assertEquals(
+                "sdkInt $sdk disabled should be OFF",
+                NotificationPromptPolicy.SettingsRowState.OFF,
+                NotificationPromptPolicy.settingsRowState(
+                    sdkInt = sdk,
+                    appNotificationsEnabled = false,
+                    isPermissionGranted = true,
+                    wasPermanentlyDenied = false,
+                    shouldShowRationale = false
+                )
+            )
+        }
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.OFF,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 30,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row is On when enabled even if a permanent denial was recorded`() {
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = true,
+                isPermissionGranted = true,
+                wasPermanentlyDenied = true,
+                shouldShowRationale = false
+            )
+        )
+    }
+
+    @Test
+    fun `row ignores the prompt snooze and dismissal limit`() {
+        // Same platform state: the Profile row offers "Turn on" (the user asked explicitly),
+        // while the automatic prompt is suppressed once the dismissal limit is reached.
+        assertEquals(
+            NotificationPromptPolicy.SettingsRowState.TURN_ON,
+            NotificationPromptPolicy.settingsRowState(
+                sdkInt = 33,
+                appNotificationsEnabled = false,
+                isPermissionGranted = false,
+                wasPermanentlyDenied = false,
+                shouldShowRationale = false
+            )
+        )
+        assertFalse(
+            NotificationPromptPolicy.shouldShow(
+                eligible().copy(dismissCount = NotificationPromptPolicy.MAX_DISMISSALS)
+            )
+        )
+    }
 }

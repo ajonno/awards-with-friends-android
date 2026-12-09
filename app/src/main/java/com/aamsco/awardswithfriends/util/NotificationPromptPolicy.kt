@@ -13,8 +13,10 @@ package com.aamsco.awardswithfriends.util
  *   [DenialOutcome.PERMANENTLY_DENIED] is persisted (as [Input.wasPermanentlyDenied]). The system
  *   will then no longer show its dialog, so our prompt would be a dead end and is hidden. Backing
  *   out of the dialog (Back or tapping outside) is [DenialOutcome.DISMISSED] and only snoozes the
- *   prompt. After a permanent denial only system Settings can turn notifications on (the sheet's
- *   footnote says so; Profile has no working route yet, see CODE_REVIEW.md M18).
+ *   prompt. A request the system answers at once without showing its dialog (a "silent denial",
+ *   see [isSilentDenial]) is also classified as permanent. After a permanent denial only system
+ *   Settings can turn notifications on; the Profile notifications row opens that page
+ *   (see [settingsRowState]).
  * - Snooze: each "Not now" (button, swipe, scrim tap or Back on the sheet), a first denial in the
  *   system dialog, and backing out of the system dialog snooze the prompt for 7 days. After 3 dismissals the prompt is never shown again.
  *
@@ -26,6 +28,17 @@ object NotificationPromptPolicy {
     const val POST_NOTIFICATIONS_MIN_SDK: Int = 33
     const val SNOOZE_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L
     const val MAX_DISMISSALS: Int = 3
+
+    /**
+     * A denied result that arrives sooner than this after the request was launched cannot have
+     * come from a person answering the system dialog: the system denied without showing it (the
+     * permission is already fixed to "denied", e.g. after two denials before this app tracked
+     * them). On an API 36 emulator a silent denial returned about 35 ms after the launch (the
+     * framework answers without starting the permission activity). A shown dialog needs its
+     * enter animation plus a human reaction before Back or "Don't allow" can land, which is
+     * well above this limit (an adb-scripted Back took about 3 s end to end).
+     */
+    const val SILENT_DENIAL_MAX_MILLIS: Long = 500L
 
     /** Everything [shouldShow] needs. The caller reads the platform state and passes it in. */
     data class Input(
@@ -78,10 +91,64 @@ object NotificationPromptPolicy {
      *   false -> false, or true -> true. An unchanged flag means [DenialOutcome.DISMISSED].
      *   Backing out on the second ask (true -> true) is also DISMISSED.
      */
-    fun classifyDenial(rationaleBeforeRequest: Boolean, rationaleAfterResult: Boolean): DenialOutcome = when {
+    fun classifyDenial(
+        rationaleBeforeRequest: Boolean,
+        rationaleAfterResult: Boolean,
+        elapsedMillis: Long = Long.MAX_VALUE
+    ): DenialOutcome = when {
         !rationaleBeforeRequest && rationaleAfterResult -> DenialOutcome.FIRST_DENIAL
         rationaleBeforeRequest && !rationaleAfterResult -> DenialOutcome.PERMANENTLY_DENIED
+        isSilentDenial(rationaleBeforeRequest, rationaleAfterResult, elapsedMillis) ->
+            DenialOutcome.PERMANENTLY_DENIED
         else -> DenialOutcome.DISMISSED
+    }
+
+    /**
+     * True when the system denied the request without showing its dialog: the rationale flag was
+     * false before and after, and the result came back within [SILENT_DENIAL_MAX_MILLIS] of the
+     * launch ([elapsedMillis], measured with a monotonic clock). Backing out of a dialog that was
+     * shown also leaves the flag false -> false, but takes longer. A negative [elapsedMillis]
+     * (bad input) is not treated as silent. The caller should open the app's notification
+     * settings, because tapping "Turn on" again would do nothing.
+     */
+    fun isSilentDenial(
+        rationaleBeforeRequest: Boolean,
+        rationaleAfterResult: Boolean,
+        elapsedMillis: Long
+    ): Boolean = !rationaleBeforeRequest && !rationaleAfterResult &&
+        elapsedMillis in 0 until SILENT_DENIAL_MAX_MILLIS
+
+    /** What the Profile notifications row shows, and what tapping it does. */
+    enum class SettingsRowState {
+        /** Notifications are on. Shows "On"; a tap opens the app's notification settings. */
+        ON,
+        /** API 33+, not granted, and the system will still show its dialog. Shows "Turn on notifications"; a tap runs the system request directly. */
+        TURN_ON,
+        /** Off and the system will not ask (permanently denied, or turned off in Settings). Shows "Off" with a hint; a tap opens the app's notification settings. */
+        OFF
+    }
+
+    /**
+     * Maps platform state to the Profile notifications row. Rules in order, first match wins:
+     * 1. [appNotificationsEnabled] (NotificationManagerCompat.areNotificationsEnabled) -> [SettingsRowState.ON].
+     *    On API 33+ this is false whenever POST_NOTIFICATIONS is not granted.
+     * 2. API 33+, not granted and not [isPermanentlyDenied] -> [SettingsRowState.TURN_ON]. The
+     *    row ignores the prompt's snooze and dismissal limit: the user asked explicitly.
+     * 3. Anything else -> [SettingsRowState.OFF]: permanently denied, turned off in Settings
+     *    while granted, or turned off on API 30-32 (where there is no runtime permission).
+     */
+    fun settingsRowState(
+        sdkInt: Int,
+        appNotificationsEnabled: Boolean,
+        isPermissionGranted: Boolean,
+        wasPermanentlyDenied: Boolean,
+        shouldShowRationale: Boolean
+    ): SettingsRowState = when {
+        appNotificationsEnabled -> SettingsRowState.ON
+        sdkInt >= POST_NOTIFICATIONS_MIN_SDK && !isPermissionGranted &&
+            !isPermanentlyDenied(wasPermanentlyDenied, isPermissionGranted, shouldShowRationale) ->
+            SettingsRowState.TURN_ON
+        else -> SettingsRowState.OFF
     }
 
     /** Returns true when the prompt should be shown. Rules are checked in order; first match wins. */
