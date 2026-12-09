@@ -15,8 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionSheet
+import com.aamsco.awardswithfriends.ui.components.NotificationSettingsRow
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * Debug-only harness for screenshots of the notification prompt.
@@ -24,11 +28,27 @@ import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
  * Launch on an emulator with:
  * `adb shell am start -n com.aamsco.awardswithfriends.dev/com.aamsco.awardswithfriends.debug.NotificationPromptPreviewActivity`
  *
- * It does not touch the persisted prompt state. The real app shows the prompt
+ * For the Profile row:
+ * `adb shell am start -n com.aamsco.awardswithfriends.dev/com.aamsco.awardswithfriends.debug.NotificationPromptPreviewActivity --es screen profile`
+ *
+ * The prompt screen does not touch the persisted prompt state. The profile screen
+ * hosts the real NotificationSettingsRow, which reads and writes it (NotificationPromptStore),
+ * exactly as the real Profile screen does. The real app shows the prompt
  * from MainActivity only when signed in.
  */
+@AndroidEntryPoint
 class NotificationPromptPreviewActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_SCREEN = "screen"
+        const val SCREEN_PROMPT = "prompt"
+        const val SCREEN_PROFILE = "profile"
+    }
+
+    @Inject
+    lateinit var notificationPromptStore: NotificationPromptStore
+
+    private val screen = mutableStateOf(SCREEN_PROMPT)
     private val status = mutableStateOf("Prompt showing")
     private val showPrompt = mutableStateOf(true)
 
@@ -46,9 +66,17 @@ class NotificationPromptPreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        screen.value = intent?.getStringExtra(EXTRA_SCREEN) ?: SCREEN_PROMPT
+        if (screen.value == SCREEN_PROFILE) {
+            showPrompt.value = false
+        }
         setContent {
             AwardsWithFriendsTheme {
-                PreviewScreen()
+                if (screen.value == SCREEN_PROFILE) {
+                    ProfileRowPreviewScreen()
+                } else {
+                    PreviewScreen()
+                }
             }
         }
     }
@@ -115,6 +143,52 @@ class NotificationPromptPreviewActivity : ComponentActivity() {
                     showPrompt.value = false
                     status.value = "Not now tapped"
                 }
+            )
+        }
+    }
+
+    @Composable
+    private fun ProfileRowPreviewScreen() {
+        Scaffold { innerPadding ->
+            Column(Modifier.padding(innerPadding).padding(16.dp).fillMaxSize()) {
+                Text(
+                    "Profile",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+                Text(
+                    "App",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    Column(Modifier.padding(16.dp)) {
+                        NotificationSettingsRow(store = notificationPromptStore)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        FakeProfileRow("Version", "1.4.0-dev")
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        FakeProfileRow("Build", "18")
+                    }
+                }
+                Text(
+                    "Debug harness: not signed in. The row is the real component.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun FakeProfileRow(label: String, value: String) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
