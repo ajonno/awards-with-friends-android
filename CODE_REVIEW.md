@@ -707,11 +707,23 @@ The real Profile screen while signed in was not seen.
 - **L20** — **Status (9 Dec 2026, after the merge):** mostly fixed. The merge kept the sheet
   inside `authenticated?.takeUnless { isForced }?.let { ... }`. The prompt is now also held back
   while the update gate is up (forced, or optional and not yet dismissed) and re-scheduled through
-  the normal rules once it clears (`MainActivity.kt:130-146, 230-239`). The developer checked the
-  forced state on an API 36 emulator, signed out: the blocker appeared within 10 s of the dev
-  config write, no sheet window existed, and resetting the config brought back the login screen
-  with no prompt. The signed-in case (blocker arriving while the sheet is up or pending) was
-  not seen on a device. Still open: the first and last points below. As found:
+  the normal rules once it clears (`MainActivity.kt:130-146, 230-239`). The developer checked it on
+  an API 36 emulator (dev flavor, dev config writes to the `android` map only):
+  - *Signed out.* The blocker appeared within 10 s and no sheet window existed. Reset brought
+    back the login screen.
+  - *Signed in, sheet open.* A forced write replaced the sheet with the blocker, leaving one app
+    window. No dismissal was recorded. After the reset the sheet came back under the normal
+    rules.
+  - *Signed in, cold start with forced already set.* Only the blocker showed for 20 s, with no
+    sheet window behind it. After the reset the prompt appeared.
+  - *Signed in, optional update over an open sheet.* The sheet was dropped while the dialog
+    showed, and it came back about 1.5 s after "Later". No dismissal was recorded.
+
+  A residual race remains. The gate has no "resolved" flag, so on a cold start where the first
+  Firestore snapshot takes longer than the prompt's 1.5 s delay, the sheet can appear briefly
+  before the gate removes it (it is then re-shown once the gate clears). This was not seen on
+  the emulator, where the cached snapshot arrives first. Still open: that race, and the first
+  and last points below. As found:
   - `scheduleNotificationPrompt()` (`MainActivity.kt:222-228`) uses a plain
     `lifecycleScope.launch` + `delay(1_500)`. It still fires while the Activity is stopped, so
     the sheet is waiting when the user returns. That is acceptable, but
