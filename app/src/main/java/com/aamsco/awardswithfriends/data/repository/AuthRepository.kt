@@ -18,12 +18,14 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -175,29 +177,42 @@ class AuthRepository @Inject constructor(
     }
 
     /**
-     * Fills in missing profile fields in `users/{uid}` with one merge write, read and written in a
-     * transaction (CODE_REVIEW.md M12, M23). It never writes `fcmTokens` and never replaces a
-     * stored display name or photo. See [UserProfileFields].
+     * Fills in missing profile fields in `users/{uid}` with one merge write (CODE_REVIEW.md M12,
+     * M23). It never writes `fcmTokens` and never replaces a stored display name or photo. See
+     * [UserProfileFields].
+     *
+     * It reads from the server, then merges with no precondition. It is not a transaction: on a
+     * new account the backend (`onUserCreated`, `updateFcmToken`) can create the document between
+     * the read and the write, and the rules then refuse a transaction's `exists: false` write with
+     * PERMISSION_DENIED, which the SDK does not retry. A plain merge passes the rules both as a
+     * create and as an update that leaves `fcmTokens` alone. The read must come from the server: a
+     * cached "missing" would fill in a default name over an edited one.
+     *
+     * The write is waited for at most [PROFILE_WRITE_TIMEOUT_MS], so a dropped connection can't
+     * hold up sign-in. The SDK keeps the write and sends it once the connection is back.
      */
     private suspend fun writeUserProfile(user: FirebaseUser) {
         val userDoc = firestore.collection("users").document(user.uid)
-        firestore.runTransaction { transaction ->
-            val snapshot = transaction.get(userDoc)
-            val data = HashMap<String, Any>(
-                UserProfileFields.fieldsToWrite(
-                    stored = snapshot.data,
-                    uid = user.uid,
-                    email = user.email,
-                    authDisplayName = user.displayName,
-                    photoUrl = user.photoUrl?.toString()
-                )
+        val snapshot = userDoc.get(Source.SERVER).await()
+        val data = HashMap<String, Any>(
+            UserProfileFields.fieldsToWrite(
+                stored = snapshot.data,
+                uid = user.uid,
+                email = user.email,
+                authDisplayName = user.displayName,
+                photoUrl = user.photoUrl?.toString()
             )
-            val now = Timestamp.now()
-            if (!snapshot.exists()) data["createdAt"] = now
-            data["updatedAt"] = now
-            transaction.set(userDoc, data, SetOptions.merge())
-            null
-        }.await()
+        )
+        val now = Timestamp.now()
+        if (!snapshot.exists()) data["createdAt"] = now
+        data["updatedAt"] = now
+        val confirmed = withTimeoutOrNull(PROFILE_WRITE_TIMEOUT_MS) {
+            userDoc.set(data, SetOptions.merge()).await()
+            true
+        }
+        if (confirmed == null) {
+            Log.w(TAG, "Profile write not confirmed in time; it will be sent when the connection is back")
+        }
     }
 
     private fun getWebClientId(): String {
@@ -214,5 +229,6 @@ class AuthRepository @Inject constructor(
 
     private companion object {
         const val TAG = "AuthRepository"
+        const val PROFILE_WRITE_TIMEOUT_MS = 10_000L
     }
 }
