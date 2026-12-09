@@ -511,7 +511,17 @@ still backed up (see L18).
   - `gradle.properties`: enable `org.gradle.caching=true` and `org.gradle.configuration-cache=true`.
 
 #### M10. Deleted or inaccessible competition shows an infinite spinner
-**Status (9 Dec 2026):** still holds
+**Status (9 Dec 2026, late evening):** fixed in feature/notification-prompt (found again in the
+push-tap tests: a `player_joined` tap with an unknown competition id spun forever). A missing
+document, or a load error with no competition yet, now sets `isUnavailable`, and the screen shows
+"Competition not available" with a Back button (`CompetitionViewModel.kt`,
+`CompetitionDetailScreen.kt` `CompetitionUnavailable`). `initialize()` with a new id now cancels
+the previous competition listener and resets the state, so a missing competition never shows the
+one opened before it (the C1 bleed for this screen; the category and vote listeners still
+outlive it, M29). Checked on an API 36 emulator from killed, background and foreground taps; no
+unit test, because the ViewModel needs Firebase-backed repositories (M36).
+
+**Earlier status (9 Dec 2026):** still holds
 - `CompetitionDetailScreen.kt:107-117`, `CompetitionViewModel.kt:43-61`
 - **What**: `uiState.isLoading || competition == null` renders a spinner; if the document no
   longer exists (owner deleted it) or the read is denied, `competition` stays null and
@@ -1077,7 +1087,10 @@ keep the old fallback channel (L26), and the Profile row ignores a blocked chann
   `[Home, Comp(A), Leaderboard(A), Comp(A)]`. `CeremoniesTab` pops to `[Home]`, discarding an open
   Create or Join form (on `develop` that is every ceremony push, M5). Fix: move an existing equal
   key to the top; do not clear a form; add `PushRoute` tests.
-- **L25** — A relaunch from recents can replay an old notification tap (inferred).
+- **L25** — A relaunch from recents can replay an old notification tap (inferred). *Seen once
+  in the 9 Dec push-tap tests:* after a force-stop, a plain launcher-icon launch reopened the
+  screen of an earlier notification-started cold launch. Not reproduced in three further tries
+  (in one the relaunch restored saved state, so the launch intent was correctly ignored).
   `MainActivity.kt:132-134`. After a reboot the task's original intent is delivered again without
   saved state. Fix: ignore extras when `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` is set.
 - **L26** — Upgraded installs keep FCM's fallback "Miscellaneous" channel from earlier background

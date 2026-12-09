@@ -9,6 +9,7 @@ import com.aamsco.awardswithfriends.data.model.Vote
 import com.aamsco.awardswithfriends.data.repository.CeremonyRepository
 import com.aamsco.awardswithfriends.data.repository.CompetitionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -19,7 +20,9 @@ data class CompetitionDetailUiState(
     val votes: Map<String, Vote> = emptyMap(), // categoryId -> Vote
     val isLoading: Boolean = true,
     val error: String? = null,
-    val isLeaving: Boolean = false
+    val isLeaving: Boolean = false,
+    /** The competition does not exist (deleted, or a bad id from a notification) or could not be read. */
+    val isUnavailable: Boolean = false
 )
 
 @HiltViewModel
@@ -29,25 +32,44 @@ class CompetitionViewModel @Inject constructor(
 ) : ViewModel() {
 
     private var competitionId: String = ""
+    private var competitionJob: Job? = null
 
     private val _uiState = MutableStateFlow(CompetitionDetailUiState())
     val uiState: StateFlow<CompetitionDetailUiState> = _uiState.asStateFlow()
 
     fun initialize(competitionId: String) {
         if (this.competitionId == competitionId) return // Already initialized
+        // This ViewModel is Activity-scoped (CODE_REVIEW.md C1): start the new competition from a
+        // clean state, so a missing one never shows the previous competition.
+        competitionJob?.cancel()
+        _uiState.value = CompetitionDetailUiState()
         this.competitionId = competitionId
         loadCompetition()
         loadVotes()
     }
 
     private fun loadCompetition() {
-        viewModelScope.launch {
+        competitionJob = viewModelScope.launch {
             competitionRepository.competitionFlow(competitionId)
                 .catch { e ->
-                    _uiState.update { it.copy(error = e.message, isLoading = false) }
+                    _uiState.update {
+                        it.copy(
+                            error = e.message,
+                            isLoading = false,
+                            isUnavailable = it.competition == null
+                        )
+                    }
                 }
                 .collect { competition ->
-                    _uiState.update { it.copy(competition = competition) }
+                    // A missing document arrives as null: show "not available" instead of
+                    // waiting for categories that will never load (CODE_REVIEW.md M10).
+                    _uiState.update {
+                        it.copy(
+                            competition = competition,
+                            isUnavailable = competition == null,
+                            isLoading = if (competition == null) false else it.isLoading
+                        )
+                    }
                     competition?.let {
                         // Use ceremonyYear and event if available, otherwise fall back to ceremonyId
                         if (it.ceremonyYear.isNotEmpty()) {
