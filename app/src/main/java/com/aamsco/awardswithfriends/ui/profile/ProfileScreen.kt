@@ -203,18 +203,28 @@ fun ProfileScreen(
         }
     }
 
-    // Sign Out Confirmation Dialog
-    if (showSignOutDialog) {
+    // Close the dialog when a sign-out ends. On success the app has already moved to the login
+    // screen; on failure the error shows in the snackbar.
+    LaunchedEffect(uiState.isSigningOut) {
+        if (!uiState.isSigningOut) showSignOutDialog = false
+    }
+
+    // Sign Out Confirmation Dialog. It stays open, and cannot be dismissed, while the sign-out
+    // runs (it waits up to a few seconds to remove the push token), so the old account cannot
+    // keep using the app or start a second sign-out.
+    if (showSignOutDialog || uiState.isSigningOut) {
         AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
+            onDismissRequest = { if (!uiState.isSigningOut) showSignOutDialog = false },
             title = { Text("Sign Out") },
-            text = { Text("Are you sure you want to sign out?") },
+            text = {
+                Text(
+                    if (uiState.isSigningOut) "Signing out…"
+                    else "Are you sure you want to sign out?"
+                )
+            },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        showSignOutDialog = false
-                        viewModel.signOut()
-                    },
+                    onClick = { viewModel.signOut() },
                     enabled = !uiState.isSigningOut
                 ) {
                     if (uiState.isSigningOut) {
@@ -225,7 +235,10 @@ fun ProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
+                TextButton(
+                    onClick = { showSignOutDialog = false },
+                    enabled = !uiState.isSigningOut
+                ) {
                     Text("Cancel")
                 }
             }

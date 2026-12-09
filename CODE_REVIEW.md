@@ -343,7 +343,19 @@ or `ceremonyVotes.ts`)
 
 
 #### H9. After one sign-out, the next account in the same process cannot sign out
-**Status (9 Dec 2026, evening):** new. Predates the push-fix merge; the merge makes it worse.
+**Status (9 Dec 2026, late evening):** fixed in feature/notification-prompt. The flag now lives in
+`ui/profile/SignOutState.kt`, which clears it in a `finally` (success, exception, timeout or
+cancellation), ignores a second tap while a sign-out runs, and clears it again whenever auth
+reports signed out. `ProfileViewModel` follows `authRepository.authStateFlow`, so the
+Activity-scoped ViewModel also shows the next account's user instead of the snapshot taken in
+`init` (the Profile part of H4). The confirmation dialog stays open with "Signing out…" and a
+spinner, and cannot be dismissed, until `signOut()` returns (`ProfileScreen.kt`). 9 JVM tests in
+`SignOutStateTest` cover sign out → sign in as another account → sign out again, an exception, a
+timeout, cancellation, a double tap and a sign-out that never finishes; removing the `finally`
+reset makes 8 of them fail. Not yet run on a device (sign-out needs the user's password).
+C1 remains the proper fix.
+
+**Earlier status (9 Dec 2026, evening):** new. Predates the push-fix merge; the merge makes it worse.
 - `ProfileViewModel.kt:38-47`, `ProfileScreen.kt:207-226`, `PushTokenManager.kt:53-69`
 - **What**: `signOut()` sets `isSigningOut = true` and resets it only on an exception.
   `ProfileViewModel` is Activity-scoped (C1), so it survives sign-out and the next sign-in.

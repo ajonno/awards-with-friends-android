@@ -29,20 +29,34 @@ class ProfileViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
+    private val signOutState = SignOutState()
+
     init {
         _uiState.update {
             it.copy(user = auth.currentUser)
         }
+        // This ViewModel is Activity-scoped (CODE_REVIEW.md C1), so it serves the next account
+        // after a sign-out. Follow auth so it shows that account and never keeps a stale
+        // "signing out" flag (H9).
+        viewModelScope.launch {
+            authRepository.authStateFlow.collect { user ->
+                signOutState.onAuthStateChanged(signedIn = user != null)
+                _uiState.update { it.copy(user = user) }
+            }
+        }
+        viewModelScope.launch {
+            signOutState.isSigningOut.collect { signingOut ->
+                _uiState.update { it.copy(isSigningOut = signingOut) }
+            }
+        }
     }
 
+    /** Ignored while a sign-out is already running. Can take a few seconds (token removal). */
     fun signOut() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSigningOut = true) }
-            try {
-                authRepository.signOut()
-            } catch (e: Exception) {
-                _uiState.update { it.copy(isSigningOut = false, error = e.message) }
-            }
+            signOutState.run { authRepository.signOut() }
+                ?.exceptionOrNull()
+                ?.let { e -> _uiState.update { it.copy(error = e.message) } }
         }
     }
 
