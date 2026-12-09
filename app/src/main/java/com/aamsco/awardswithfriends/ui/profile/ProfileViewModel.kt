@@ -1,13 +1,12 @@
 package com.aamsco.awardswithfriends.ui.profile
 
 import android.content.Context
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aamsco.awardswithfriends.data.repository.AuthRepository
+import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -16,14 +15,15 @@ import javax.inject.Inject
 data class ProfileUiState(
     val user: FirebaseUser? = null,
     val isSigningOut: Boolean = false,
-    val notificationsEnabled: Boolean = false,
     val error: String? = null
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    /** Passed to the notifications row, which shares the prompt's denial tracking. */
+    val notificationPromptStore: NotificationPromptStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -31,10 +31,7 @@ class ProfileViewModel @Inject constructor(
 
     init {
         _uiState.update {
-            it.copy(
-                user = auth.currentUser,
-                notificationsEnabled = FirebaseMessaging.getInstance().isAutoInitEnabled
-            )
+            it.copy(user = auth.currentUser)
         }
     }
 
@@ -79,15 +76,6 @@ class ProfileViewModel @Inject constructor(
         } catch (e: Exception) {
             "1"
         }
-    }
-
-    fun setNotificationsEnabled(enabled: Boolean) {
-        FirebaseMessaging.getInstance().isAutoInitEnabled = enabled
-        _uiState.update { it.copy(notificationsEnabled = enabled) }
-    }
-
-    fun checkNotificationPermission(context: Context): Boolean {
-        return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     fun clearError() {

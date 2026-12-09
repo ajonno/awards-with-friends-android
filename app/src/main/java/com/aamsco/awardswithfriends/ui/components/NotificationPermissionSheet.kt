@@ -240,7 +240,7 @@ fun NotificationPermissionPromptContent(
         Spacer(Modifier.height(4.dp))
 
         Text(
-            text = "You can change this anytime in your phone's Settings.",
+            text = "You can change this anytime in Profile.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

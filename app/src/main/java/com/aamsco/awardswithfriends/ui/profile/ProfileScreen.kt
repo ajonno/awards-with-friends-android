@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.aamsco.awardswithfriends.ui.components.NotificationSettingsRow
 import coil.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.*
@@ -163,29 +164,9 @@ fun ProfileScreen(
                         .padding(bottom = 16.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Push Notifications",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Switch(
-                                checked = uiState.notificationsEnabled,
-                                onCheckedChange = { enabled ->
-                                    viewModel.setNotificationsEnabled(enabled)
-                                }
-                            )
-                        }
-                        if (!viewModel.checkNotificationPermission(context)) {
-                            Text(
-                                text = "Notifications are disabled in system settings",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
+                        // Reflects the system state (refreshed on resume): requests the permission
+                        // or opens the app's notification settings (CODE_REVIEW.md M13, M18).
+                        NotificationSettingsRow(store = viewModel.notificationPromptStore)
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                         ProfileRow(
                             label = "Version",
