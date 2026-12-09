@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** Tests for the in-app account deletion order (CODE_REVIEW.md H6). */
+/** Tests for the in-app account deletion order (CODE_REVIEW.md H6, M43). */
 class AccountDeletionTest {
 
     @Test
@@ -17,12 +17,15 @@ class AccountDeletionTest {
         val events = mutableListOf<String>()
 
         AccountDeletion.run(
+            blockTokenSends = {},
             deleteOnServer = { events.add("delete") },
             accountIsGone = {
                 events.add("check")
                 false
             },
-            signOutLocally = { events.add("signOut") }
+            signOutLocally = { events.add("signOut") },
+            endTokenBlock = {},
+            settleLater = {}
         )
 
         assertEquals(listOf("delete", "signOut"), events)
@@ -36,6 +39,7 @@ class AccountDeletionTest {
 
         try {
             AccountDeletion.run(
+                blockTokenSends = {},
                 deleteOnServer = {
                     events.add("delete")
                     throw error
@@ -44,7 +48,9 @@ class AccountDeletionTest {
                     events.add("check")
                     false
                 },
-                signOutLocally = { events.add("signOut") }
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = {},
+                settleLater = {}
             )
             fail("Expected the deletion error")
         } catch (e: Exception) {
@@ -60,6 +66,7 @@ class AccountDeletionTest {
         val events = mutableListOf<String>()
 
         AccountDeletion.run(
+            blockTokenSends = {},
             deleteOnServer = {
                 events.add("delete")
                 throw IllegalStateException("timeout")
@@ -68,7 +75,9 @@ class AccountDeletionTest {
                 events.add("check")
                 true
             },
-            signOutLocally = { events.add("signOut") }
+            signOutLocally = { events.add("signOut") },
+            endTokenBlock = {},
+            settleLater = {}
         )
 
         assertEquals(listOf("delete", "check", "signOut"), events)
@@ -82,6 +91,7 @@ class AccountDeletionTest {
 
         try {
             AccountDeletion.run(
+                blockTokenSends = {},
                 deleteOnServer = {
                     events.add("delete")
                     throw error
@@ -90,7 +100,9 @@ class AccountDeletionTest {
                     events.add("check")
                     throw RuntimeException("offline")
                 },
-                signOutLocally = { events.add("signOut") }
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = {},
+                settleLater = {}
             )
             fail("Expected the deletion error")
         } catch (e: Exception) {
@@ -108,6 +120,7 @@ class AccountDeletionTest {
 
         try {
             AccountDeletion.run(
+                blockTokenSends = {},
                 deleteOnServer = {
                     events.add("delete")
                     throw CancellationException("cancelled")
@@ -116,7 +129,9 @@ class AccountDeletionTest {
                     events.add("check")
                     false
                 },
-                signOutLocally = { events.add("signOut") }
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = {},
+                settleLater = {}
             )
             fail("Expected cancellation")
         } catch (e: CancellationException) {
@@ -134,6 +149,7 @@ class AccountDeletionTest {
 
         try {
             AccountDeletion.run(
+                blockTokenSends = {},
                 deleteOnServer = {
                     events.add("delete")
                     throw IllegalStateException("boom")
@@ -142,7 +158,9 @@ class AccountDeletionTest {
                     events.add("check")
                     throw CancellationException("cancelled")
                 },
-                signOutLocally = { events.add("signOut") }
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = {},
+                settleLater = {}
             )
             fail("Expected cancellation")
         } catch (e: CancellationException) {
@@ -151,6 +169,165 @@ class AccountDeletionTest {
 
         assertEquals("cancelled", caught?.message)
         assertEquals(listOf("delete", "check"), events)
+    }
+
+    @Test
+    fun `blocks token sends before asking the server and ends the block after signing out`() = runBlocking {
+        val events = mutableListOf<String>()
+
+        AccountDeletion.run(
+            blockTokenSends = { events.add("block") },
+            deleteOnServer = { events.add("delete") },
+            accountIsGone = {
+                events.add("check")
+                false
+            },
+            signOutLocally = { events.add("signOut") },
+            endTokenBlock = { events.add("endBlock") },
+            settleLater = { events.add("settle") }
+        )
+
+        assertEquals(listOf("block", "delete", "signOut", "endBlock"), events)
+    }
+
+    @Test
+    fun `a failed deletion keeps the block and settles it later`() = runBlocking {
+        val events = mutableListOf<String>()
+        val error = IllegalStateException("boom")
+        var caught: Exception? = null
+
+        try {
+            AccountDeletion.run(
+                blockTokenSends = { events.add("block") },
+                deleteOnServer = {
+                    events.add("delete")
+                    throw error
+                },
+                accountIsGone = {
+                    events.add("check")
+                    false
+                },
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = { events.add("endBlock") },
+                settleLater = { events.add("settle") }
+            )
+            fail("Expected the deletion error")
+        } catch (e: Exception) {
+            caught = e
+        }
+
+        assertSame(error, caught)
+        assertEquals(listOf("block", "delete", "check", "settle"), events)
+    }
+
+    @Test
+    fun `a deletion the server finished after a client error ends the block after signing out`() = runBlocking {
+        val events = mutableListOf<String>()
+
+        AccountDeletion.run(
+            blockTokenSends = { events.add("block") },
+            deleteOnServer = {
+                events.add("delete")
+                throw IllegalStateException("timeout")
+            },
+            accountIsGone = {
+                events.add("check")
+                true
+            },
+            signOutLocally = { events.add("signOut") },
+            endTokenBlock = { events.add("endBlock") },
+            settleLater = { events.add("settle") }
+        )
+
+        assertEquals(listOf("block", "delete", "check", "signOut", "endBlock"), events)
+    }
+
+    @Test
+    fun `if the block can't be saved the server is never asked`() = runBlocking {
+        val events = mutableListOf<String>()
+        val error = IllegalStateException("not saved")
+        var caught: Exception? = null
+
+        try {
+            AccountDeletion.run(
+                blockTokenSends = {
+                    events.add("block")
+                    throw error
+                },
+                deleteOnServer = { events.add("delete") },
+                accountIsGone = {
+                    events.add("check")
+                    false
+                },
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = { events.add("endBlock") },
+                settleLater = { events.add("settle") }
+            )
+            fail("Expected the block error")
+        } catch (e: Exception) {
+            caught = e
+        }
+
+        assertSame(error, caught)
+        assertEquals(listOf("block", "settle"), events)
+    }
+
+    @Test
+    fun `cancellation during the deletion keeps the block and settles it later`() = runBlocking {
+        val events = mutableListOf<String>()
+        var caught: CancellationException? = null
+
+        try {
+            AccountDeletion.run(
+                blockTokenSends = { events.add("block") },
+                deleteOnServer = {
+                    events.add("delete")
+                    throw CancellationException("stop")
+                },
+                accountIsGone = {
+                    events.add("check")
+                    false
+                },
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = { events.add("endBlock") },
+                settleLater = { events.add("settle") }
+            )
+            fail("Expected cancellation")
+        } catch (e: CancellationException) {
+            caught = e
+        }
+
+        assertEquals("stop", caught?.message)
+        assertEquals(listOf("block", "delete", "settle"), events)
+    }
+
+    @Test
+    fun `cancellation during the check keeps the block and settles it later`() = runBlocking {
+        val events = mutableListOf<String>()
+        var caught: CancellationException? = null
+
+        try {
+            AccountDeletion.run(
+                blockTokenSends = { events.add("block") },
+                deleteOnServer = {
+                    events.add("delete")
+                    throw IllegalStateException("boom")
+                },
+                accountIsGone = {
+                    events.add("check")
+                    throw CancellationException("stop")
+                },
+                signOutLocally = { events.add("signOut") },
+                endTokenBlock = { events.add("endBlock") },
+                settleLater = { events.add("settle") }
+            )
+            fail("Expected cancellation")
+        } catch (e: CancellationException) {
+            caught = e
+        }
+
+        assertEquals("stop", caught?.message)
+        assertEquals(listOf("block", "delete", "check", "settle"), events)
     }
 
     @Test

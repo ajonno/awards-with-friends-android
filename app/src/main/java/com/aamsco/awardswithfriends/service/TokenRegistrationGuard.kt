@@ -125,8 +125,8 @@ class TokenRegistrationGuard(private val storage: PendingDeletionStorage) {
 /**
  * Sends a token to [uid]'s account through [guard]. Fetches it with [fetchToken], sends it with
  * [send], and retries after each of [delaysMs] (waiting with [sleep]) while [uid] is still the
- * signed-in account ([currentUid]) and not blocked. [sleep] has no default: a suspend-lambda
- * default here crashes the Kotlin 2.0.21 compiler on a full build.
+ * signed-in account ([currentUid]) and not blocked. Production passes `{ delay(it) }` as [sleep];
+ * there is no default because suspend-lambda defaults crashed the compiler (see RetryWithDelays).
  *
  * Returns true once sent, or false when it was skipped: signed out, another account, or blocked
  * (before an attempt or while waiting to retry). Throws the last failure if every attempt failed.

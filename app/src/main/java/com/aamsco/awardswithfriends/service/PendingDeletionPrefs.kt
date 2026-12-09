@@ -1,5 +1,6 @@
 package com.aamsco.awardswithfriends.service
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.aamsco.awardswithfriends.data.repository.AccountDeletion
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -33,6 +34,8 @@ class PendingDeletionPrefs @Inject constructor(
         return PendingDeletion(uid, prefs.getLong(KEY_STARTED_AT, 0L))
     }
 
+    // Not the KTX edit { }: it doesn't return commit()'s result, which says whether it was saved.
+    @SuppressLint("UseKtx")
     override fun write(value: PendingDeletion?): Boolean {
         val editor = prefs.edit()
         if (value == null) {

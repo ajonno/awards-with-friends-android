@@ -76,13 +76,16 @@ class PushTokenManager @Inject constructor(
      * not be held up by the retries, such as the end of a sign-up or MainActivity's sign-in
      * listener (whose scope must not outlive the Activity, CODE_REVIEW.md H2).
      *
-     * If an account deletion is pending, it is settled first ([resolvePendingDeletion]): the token
-     * is sent only if the account turns out to still exist.
+     * If this account's deletion is pending, it is settled first ([resolvePendingDeletion]): the
+     * token is sent only if the account turns out to still exist. Another account's pending
+     * deletion blocks nothing here, so it is not waited for.
      */
     fun registerCurrentTokenInBackground() {
         backgroundScope.launch {
             try {
-                if (resolvePendingDeletion() == ResolveResult.ALLOW) {
+                val uid = auth.currentUser?.uid
+                val settleFirst = uid != null && guard.pendingDeletion()?.uid == uid
+                if (!settleFirst || resolvePendingDeletion() == ResolveResult.ALLOW) {
                     registerCurrentToken()
                 }
             } catch (e: CancellationException) {

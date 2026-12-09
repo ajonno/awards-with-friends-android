@@ -149,23 +149,16 @@ class AuthRepository @Inject constructor(
      */
     suspend fun deleteAccount() {
         val uid = auth.currentUser?.uid ?: throw IllegalStateException("Not signed in")
-        pushTokenManager.beginAccountDeletion(uid)
-        var finished = false
-        try {
-            AccountDeletion.run(
-                deleteOnServer = { cloudFunctionsDataSource.deleteAccount() },
-                accountIsGone = { isCurrentAccountGone() },
-                signOutLocally = {
-                    auth.signOut()
-                    pushTokenManager.endAccountDeletion()
-                }
-            )
-            finished = true
-        } finally {
-            // Failed or cancelled: settle the pending deletion in the background (its scope
-            // outlives this caller's). It sends the token again only if the account still exists.
-            if (!finished) pushTokenManager.registerCurrentTokenInBackground()
-        }
+        AccountDeletion.run(
+            blockTokenSends = { pushTokenManager.beginAccountDeletion(uid) },
+            deleteOnServer = { cloudFunctionsDataSource.deleteAccount() },
+            accountIsGone = { isCurrentAccountGone() },
+            signOutLocally = { auth.signOut() },
+            endTokenBlock = { pushTokenManager.endAccountDeletion() },
+            // Failed or cancelled: settled in PushTokenManager's scope, which outlives this
+            // caller's. The token is sent again only if the account still exists.
+            settleLater = { pushTokenManager.registerCurrentTokenInBackground() }
+        )
     }
 
     // ==================== Helpers ====================
