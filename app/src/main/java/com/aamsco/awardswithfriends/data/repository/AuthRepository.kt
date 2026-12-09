@@ -7,6 +7,7 @@ import androidx.credentials.GetCredentialRequest
 import com.aamsco.awardswithfriends.data.model.User
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
 import com.aamsco.awardswithfriends.data.source.FirestoreDataSource
+import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
@@ -27,6 +28,7 @@ class AuthRepository @Inject constructor(
     private val firestore: FirebaseFirestore,
     private val firestoreDataSource: FirestoreDataSource,
     private val cloudFunctionsDataSource: CloudFunctionsDataSource,
+    private val pushTokenManager: PushTokenManager,
     @ApplicationContext private val context: Context
 ) {
     val currentUser: FirebaseUser?
@@ -105,8 +107,16 @@ class AuthRepository @Inject constructor(
 
     // ==================== Sign Out & Delete ====================
 
-    fun signOut() {
+    suspend fun signOut() {
+        // Detach this device's push token while still signed in, so this account's
+        // notifications stop arriving here. Never throws and gives up after a few seconds.
+        val removed = pushTokenManager.removeTokenFromAccount()
         auth.signOut()
+        // Only when the server could not remove it: retiring the token makes sends to it fail,
+        // and the backend then drops it. A token that was removed is kept for the next account.
+        if (!removed) {
+            pushTokenManager.retireToken()
+        }
     }
 
     suspend fun deleteAccount() {

@@ -5,9 +5,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aamsco.awardswithfriends.data.repository.AuthRepository
+import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -23,7 +23,8 @@ data class ProfileUiState(
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    private val pushTokenManager: PushTokenManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -33,7 +34,7 @@ class ProfileViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 user = auth.currentUser,
-                notificationsEnabled = FirebaseMessaging.getInstance().isAutoInitEnabled
+                notificationsEnabled = pushTokenManager.isEnabled
             )
         }
     }
@@ -81,9 +82,12 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    /** Off removes this device's token from the account, so pushes stop; on registers it again. */
     fun setNotificationsEnabled(enabled: Boolean) {
-        FirebaseMessaging.getInstance().isAutoInitEnabled = enabled
         _uiState.update { it.copy(notificationsEnabled = enabled) }
+        viewModelScope.launch {
+            pushTokenManager.setEnabled(enabled)
+        }
     }
 
     fun checkNotificationPermission(context: Context): Boolean {

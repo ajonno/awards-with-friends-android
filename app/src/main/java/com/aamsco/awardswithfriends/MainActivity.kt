@@ -1,6 +1,7 @@
 package com.aamsco.awardswithfriends
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -27,12 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
+import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionOverlay
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
+import com.aamsco.awardswithfriends.ui.navigation.PushRoute
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -50,11 +50,14 @@ class MainActivity : ComponentActivity() {
     lateinit var firebaseAuth: FirebaseAuth
 
     @Inject
-    lateinit var cloudFunctionsDataSource: CloudFunctionsDataSource
+    lateinit var pushTokenManager: PushTokenManager
 
     private val isAuthenticated = MutableStateFlow<Boolean?>(null)
     private val showNotificationOverlay = MutableStateFlow(false)
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Route from a tapped notification, held until the nav graph opens it. */
+    private val pendingPushRoute = MutableStateFlow<PushRoute?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -66,6 +69,12 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setKeepOnScreenCondition { isAuthenticated.value == null }
 
         super.onCreate(savedInstanceState)
+
+        // Only on a fresh launch: after a rotation the same intent comes back, and its
+        // notification has already been opened.
+        if (savedInstanceState == null) {
+            pendingPushRoute.value = PushRoute.fromExtras(intent?.extras)
+        }
 
         // Listen to auth state changes
         firebaseAuth.addAuthStateListener { auth ->
@@ -88,6 +97,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val authenticated by isAuthenticated.collectAsState()
             val showOverlay by showNotificationOverlay.collectAsState()
+            val pushRoute by pendingPushRoute.collectAsState()
 
             AwardsWithFriendsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -97,7 +107,11 @@ class MainActivity : ComponentActivity() {
                     ) {
                         // Only render nav graph once auth state is known
                         authenticated?.let { isAuth ->
-                            AppNavGraph(isAuthenticated = isAuth)
+                            AppNavGraph(
+                                isAuthenticated = isAuth,
+                                pushRoute = pushRoute,
+                                onPushRouteHandled = { pendingPushRoute.value = null }
+                            )
 
                             if (showOverlay) {
                                 NotificationPermissionOverlay(
@@ -118,6 +132,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // A notification tapped while the app is already running (launchMode singleTop)
+        PushRoute.fromExtras(intent.extras)?.let { pendingPushRoute.value = it }
     }
 
     override fun onResume() {
@@ -145,9 +166,9 @@ class MainActivity : ComponentActivity() {
     private fun registerFcmToken() {
         activityScope.launch {
             try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                cloudFunctionsDataSource.updateFcmToken(token)
-                Log.d(TAG, "FCM token registered: $token")
+                // Registers the token, or removes it when notifications are switched off in Profile.
+                pushTokenManager.syncWithAccount()
+                Log.d(TAG, "FCM token synced")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to register FCM token", e)
             }

@@ -101,6 +101,16 @@ class CloudFunctionsDataSource @Inject constructor(
             .await()
     }
 
+    suspend fun removeFcmToken(token: String) {
+        val data = hashMapOf(
+            "token" to token
+        )
+        functions
+            .getHttpsCallable("removeFcmToken")
+            .call(data)
+            .await()
+    }
+
     suspend fun deleteAccount() {
         functions
             .getHttpsCallable("deleteAccount")
