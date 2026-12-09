@@ -7,4 +7,6 @@
     <!-- Notification prompt state describes this device's OS permission; restoring it onto a new
          device or reinstall would hide the prompt where the system has never asked. -->
     <exclude domain="sharedpref" path="notification_prompt.xml"/>
+    <!-- A pending account deletion describes a request made from this device (CODE_REVIEW.md M43). -->
+    <exclude domain="sharedpref" path="pending_account_deletion.xml"/>
 </full-backup-content>

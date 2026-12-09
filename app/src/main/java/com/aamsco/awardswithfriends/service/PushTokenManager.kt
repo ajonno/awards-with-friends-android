@@ -2,13 +2,15 @@ package com.aamsco.awardswithfriends.service
 
 import android.util.Log
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
-import com.aamsco.awardswithfriends.util.retryWithDelays
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,7 +27,8 @@ import javax.inject.Singleton
 @Singleton
 class PushTokenManager @Inject constructor(
     private val cloudFunctionsDataSource: CloudFunctionsDataSource,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    pendingDeletionStorage: PendingDeletionPrefs
 ) {
     private val messaging: FirebaseMessaging
         get() = FirebaseMessaging.getInstance()
@@ -33,34 +36,55 @@ class PushTokenManager @Inject constructor(
     /** For registrations nobody waits for. Lives as long as this singleton (the process). */
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Blocks sends during an account deletion or a sign-out (CODE_REVIEW.md M43, L55). */
+    private val guard = TokenRegistrationGuard(pendingDeletionStorage)
+
+    private val resolveLock = Any()
+    private var resolving: Deferred<ResolveResult>? = null
+
     /**
-     * Call on sign-in. Sends the current token to the signed-in account. Does nothing if signed out.
+     * Call on sign-in. Sends the current token to the signed-in account. Does nothing if signed
+     * out, or while the account's deletion or sign-out is in progress (see [TokenRegistrationGuard]).
      *
      * A failed send is retried a few times (CODE_REVIEW.md M23), but only while the same account
-     * stays signed in. Throws the last failure if every attempt failed.
+     * stays signed in and unblocked. Throws the last failure if every attempt failed.
      *
      * Also turns FCM auto-init back on: the old Profile switch stored "off" there, FCM persists
      * it across launches, and that switch is gone (CODE_REVIEW.md M13).
      */
     suspend fun registerCurrentToken() {
         val uid = auth.currentUser?.uid ?: return
-        messaging.isAutoInitEnabled = true
-        retryWithDelays(REGISTER_RETRY_DELAYS_MS, shouldRetry = { auth.currentUser?.uid == uid }) {
-            val token = messaging.token.await()
-            cloudFunctionsDataSource.updateFcmToken(token)
+        if (guard.isBlocked(uid)) {
+            Log.d(TAG, "FCM token not sent: a deletion or sign-out of this account is in progress")
+            return
         }
-        Log.d(TAG, "FCM token sent to the signed-in account")
+        messaging.isAutoInitEnabled = true
+        val sent = registerTokenGuarded(
+            uid = uid,
+            currentUid = { auth.currentUser?.uid },
+            guard = guard,
+            delaysMs = REGISTER_RETRY_DELAYS_MS,
+            sleep = { delay(it) },
+            fetchToken = { messaging.token.await() },
+            send = { cloudFunctionsDataSource.updateFcmToken(it) }
+        )
+        Log.d(TAG, if (sent) "FCM token sent to the signed-in account" else "FCM token not sent: blocked or signed out")
     }
 
     /**
-     * Starts [registerCurrentToken] without waiting for it. Failures are logged. Use where the
-     * caller must not be held up by the retries, such as the end of a sign-up or MainActivity's
-     * sign-in listener (whose scope must not outlive the Activity, CODE_REVIEW.md H2).
+     * Starts registration without waiting for it. Failures are logged. Use where the caller must
+     * not be held up by the retries, such as the end of a sign-up or MainActivity's sign-in
+     * listener (whose scope must not outlive the Activity, CODE_REVIEW.md H2).
+     *
+     * If an account deletion is pending, it is settled first ([resolvePendingDeletion]): the token
+     * is sent only if the account turns out to still exist.
      */
     fun registerCurrentTokenInBackground() {
         backgroundScope.launch {
             try {
-                registerCurrentToken()
+                if (resolvePendingDeletion() == ResolveResult.ALLOW) {
+                    registerCurrentToken()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -70,14 +94,74 @@ class PushTokenManager @Inject constructor(
     }
 
     /**
-     * Sends a new token from FCM to the signed-in account. Does nothing if signed out. Retried
-     * like [registerCurrentToken].
+     * Sends a new token from FCM to the signed-in account. Does nothing if signed out or blocked.
+     * Retried like [registerCurrentToken].
      */
     suspend fun registerToken(token: String) {
         val uid = auth.currentUser?.uid ?: return
-        retryWithDelays(REGISTER_RETRY_DELAYS_MS, shouldRetry = { auth.currentUser?.uid == uid }) {
-            cloudFunctionsDataSource.updateFcmToken(token)
+        registerTokenGuarded(
+            uid = uid,
+            currentUid = { auth.currentUser?.uid },
+            guard = guard,
+            delaysMs = REGISTER_RETRY_DELAYS_MS,
+            sleep = { delay(it) },
+            fetchToken = { token },
+            send = { cloudFunctionsDataSource.updateFcmToken(it) }
+        )
+    }
+
+    /**
+     * Call just before asking the server to delete [uid]'s account. Saves a pending-deletion block
+     * to disk, so no token goes to the account until the deletion is settled, even if the app is
+     * killed; then waits up to a few seconds for a send already under way. Throws if the block
+     * could not be saved: the deletion must not start then.
+     */
+    suspend fun beginAccountDeletion(uid: String) {
+        guard.beginDeletion(uid, System.currentTimeMillis(), SEND_IN_PROGRESS_WAIT_MS)
+    }
+
+    /** Call once the account is known to be gone and the device is signed out. */
+    fun endAccountDeletion() {
+        guard.endDeletion()
+    }
+
+    /**
+     * Settles a pending account deletion, if there is one, checking again for a few minutes
+     * while it stays unclear (see [PendingDeletionPolicy]). If Firebase says the account is gone,
+     * signs out on this device only (the token was deleted with the account). Only one check runs
+     * at a time; other callers wait for its result.
+     */
+    suspend fun resolvePendingDeletion(): ResolveResult {
+        if (guard.pendingDeletion() == null) return ResolveResult.ALLOW
+        val job = synchronized(resolveLock) {
+            resolving?.takeIf { it.isActive } ?: backgroundScope.async {
+                PendingDeletionPolicy.resolve(
+                    guard = guard,
+                    currentUid = { auth.currentUser?.uid },
+                    nowMillis = { System.currentTimeMillis() },
+                    checkAccount = { auth.currentUser?.let { checkAccountStillExists(it) } ?: AccountCheck.UNKNOWN },
+                    signOutLocally = { auth.signOut() },
+                    delaysMs = PendingDeletionPolicy.RECHECK_DELAYS_MS,
+                    sleep = { delay(it) },
+                    log = { Log.i(TAG, it) }
+                )
+            }.also { resolving = it }
         }
+        return job.await()
+    }
+
+    /**
+     * Call at the start of a sign-out of [uid], before [removeTokenFromAccount]: no token is sent
+     * to [uid] until [endSignOut], and a send already under way is waited for (up to a couple of
+     * seconds), so a retry can't put the token back after it was removed.
+     */
+    suspend fun beginSignOut(uid: String) {
+        guard.beginSignOut(uid, SIGN_OUT_SEND_WAIT_MS)
+    }
+
+    /** Call when the sign-out has finished. */
+    fun endSignOut() {
+        guard.endSignOut()
     }
 
     /**
@@ -121,5 +205,11 @@ class PushTokenManager @Inject constructor(
 
         /** Waits between registration attempts: four attempts over about 22 seconds. */
         val REGISTER_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 15_000L)
+
+        /** Longest a deletion waits for a token send already under way. */
+        const val SEND_IN_PROGRESS_WAIT_MS = 10_000L
+
+        /** Longest a sign-out waits for a token send already under way. */
+        const val SIGN_OUT_SEND_WAIT_MS = 2_000L
     }
 }

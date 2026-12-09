@@ -149,16 +149,18 @@ class RetryWithDelaysTest {
     }
 
     @Test
-    fun `the default sleep really waits and then retries`() = runBlocking {
-        var calls = 0
+    fun `the default sleep waits for the delay before retrying`() = runBlocking {
+        val attemptTimesNanos = mutableListOf<Long>()
 
-        val result = retryWithDelays(listOf(1L)) {
-            calls++
-            if (calls == 1) throw IllegalStateException("first attempt")
+        val result = retryWithDelays(listOf(100L)) {
+            attemptTimesNanos.add(System.nanoTime())
+            if (attemptTimesNanos.size == 1) throw IllegalStateException("first attempt")
             7
         }
 
         assertEquals(7, result)
-        assertEquals(2, calls)
+        assertEquals(2, attemptTimesNanos.size)
+        val waitedMillis = (attemptTimesNanos[1] - attemptTimesNanos[0]) / 1_000_000
+        assertTrue("waited only $waitedMillis ms", waitedMillis >= 90)
     }
 }

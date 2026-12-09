@@ -10,13 +10,17 @@ import kotlinx.coroutines.delay
  * [shouldRetry] is checked before and after each wait. Once it returns false (for example, the
  * user signed out), no further attempt is made.
  *
+ * [sleep] waits between attempts; null (the default) uses [delay]. It is nullable rather than
+ * defaulting to `{ delay(it) }` because that suspend-lambda default crashes the Kotlin 2.0.21
+ * compiler's IR lowering on a full build of this module.
+ *
  * @throws Exception the last failure, when every attempt failed or [shouldRetry] stopped the retries.
  *   Cancellation is never retried: it is rethrown at once.
  */
 suspend fun <T> retryWithDelays(
     delaysMs: List<Long>,
     shouldRetry: () -> Boolean = { true },
-    sleep: suspend (Long) -> Unit = { delay(it) },
+    sleep: (suspend (Long) -> Unit)? = null,
     block: suspend () -> T
 ): T {
     var retriesDone = 0
@@ -27,7 +31,8 @@ suspend fun <T> retryWithDelays(
             throw e
         } catch (e: Exception) {
             if (retriesDone >= delaysMs.size || !shouldRetry()) throw e
-            sleep(delaysMs[retriesDone])
+            val wait = delaysMs[retriesDone]
+            if (sleep != null) sleep(wait) else delay(wait)
             retriesDone++
             if (!shouldRetry()) throw e
         }

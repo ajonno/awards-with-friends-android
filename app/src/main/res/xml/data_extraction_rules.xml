@@ -7,8 +7,11 @@
     <cloud-backup>
         <!-- Notification prompt state is tied to this device's OS permission; see backup_rules.xml. -->
         <exclude domain="sharedpref" path="notification_prompt.xml"/>
+        <!-- A pending account deletion describes a request made from this device; see backup_rules.xml. -->
+        <exclude domain="sharedpref" path="pending_account_deletion.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="notification_prompt.xml"/>
+        <exclude domain="sharedpref" path="pending_account_deletion.xml"/>
     </device-transfer>
 </data-extraction-rules>

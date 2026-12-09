@@ -8,11 +8,12 @@ import androidx.credentials.GetCredentialRequest
 import com.aamsco.awardswithfriends.data.model.User
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
 import com.aamsco.awardswithfriends.data.source.FirestoreDataSource
+import com.aamsco.awardswithfriends.service.AccountCheck
 import com.aamsco.awardswithfriends.service.PushTokenManager
+import com.aamsco.awardswithfriends.service.checkAccountStillExists
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FieldValue
@@ -113,14 +114,23 @@ class AuthRepository @Inject constructor(
     // ==================== Sign Out & Delete ====================
 
     suspend fun signOut() {
-        // Detach this device's push token while still signed in, so this account's
-        // notifications stop arriving here. Never throws and gives up after a few seconds.
-        val removed = pushTokenManager.removeTokenFromAccount()
-        auth.signOut()
-        // Only when the server could not remove it: retiring the token makes sends to it fail,
-        // and the backend then drops it. A token that was removed is kept for the next account.
-        if (!removed) {
-            pushTokenManager.retireToken()
+        // No token may be sent to this account from now on, and a send already under way is
+        // waited for, so a registration retry can't put the token back after it is removed
+        // (CODE_REVIEW.md L55).
+        val uid = auth.currentUser?.uid
+        if (uid != null) pushTokenManager.beginSignOut(uid)
+        try {
+            // Detach this device's push token while still signed in, so this account's
+            // notifications stop arriving here. Never throws and gives up after a few seconds.
+            val removed = pushTokenManager.removeTokenFromAccount()
+            auth.signOut()
+            // Only when the server could not remove it: retiring the token makes sends to it fail,
+            // and the backend then drops it. A token that was removed is kept for the next account.
+            if (!removed) {
+                pushTokenManager.retireToken()
+            }
+        } finally {
+            pushTokenManager.endSignOut()
         }
     }
 
@@ -129,13 +139,33 @@ class AuthRepository @Inject constructor(
      * (CODE_REVIEW.md H6). The `deleteAccount` callable deletes the Firebase Auth user with the
      * Admin SDK, so no recent sign-in is needed. Throws if the deletion failed; the user then
      * stays signed in, with their push token. See [AccountDeletion].
+     *
+     * Before the request goes out, a pending-deletion block is saved to disk (CODE_REVIEW.md
+     * M43). The server finishes a deletion even if the app is killed or loses the answer; without
+     * the block, the next launch would send the push token and `updateFcmToken` would re-create
+     * the deleted profile. If the outcome is unclear here, the block stays and is settled in the
+     * background (and at the next launch): sign out if the account is gone, send the token again
+     * if it still exists after the deletion could have finished.
      */
     suspend fun deleteAccount() {
-        AccountDeletion.run(
-            deleteOnServer = { cloudFunctionsDataSource.deleteAccount() },
-            accountIsGone = { isCurrentAccountGone() },
-            signOutLocally = { auth.signOut() }
-        )
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Not signed in")
+        pushTokenManager.beginAccountDeletion(uid)
+        var finished = false
+        try {
+            AccountDeletion.run(
+                deleteOnServer = { cloudFunctionsDataSource.deleteAccount() },
+                accountIsGone = { isCurrentAccountGone() },
+                signOutLocally = {
+                    auth.signOut()
+                    pushTokenManager.endAccountDeletion()
+                }
+            )
+            finished = true
+        } finally {
+            // Failed or cancelled: settle the pending deletion in the background (its scope
+            // outlives this caller's). It sends the token again only if the account still exists.
+            if (!finished) pushTokenManager.registerCurrentTokenInBackground()
+        }
     }
 
     // ==================== Helpers ====================
@@ -143,8 +173,8 @@ class AuthRepository @Inject constructor(
     /**
      * True if the server no longer has the signed-in Auth user. Only Firebase's "user not found"
      * counts: a disabled account or a revoked or expired session may still have all its data
-     * (see [AccountDeletion.isAccountGoneErrorCode]). Throws when it cannot be told, for example
-     * offline.
+     * (see [AccountDeletion.isAccountGoneErrorCode]). Offline or any other unclear answer counts
+     * as not gone.
      *
      * If nobody is signed in any more, the SDK has already signed the user out after an auth
      * error. That counts as gone, because the app is signed out either way and an error shown
@@ -152,12 +182,7 @@ class AuthRepository @Inject constructor(
      */
     private suspend fun isCurrentAccountGone(): Boolean {
         val user = auth.currentUser ?: return true
-        return try {
-            user.reload().await()
-            false
-        } catch (e: FirebaseAuthInvalidUserException) {
-            AccountDeletion.isAccountGoneErrorCode(e.errorCode)
-        }
+        return checkAccountStillExists(user) == AccountCheck.GONE
     }
 
     /**
