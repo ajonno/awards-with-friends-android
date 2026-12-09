@@ -23,7 +23,18 @@ changed files (`MainActivity.kt`, `NotificationPromptPolicy.kt`, `NotificationPr
 updated. The test run and the emulator check quoted in M16 and M17 were reported by the
 developer; the reviewer did not repeat them.
 
-Line numbers refer to the files as they are on this branch, as of that update.
+**Second update, 9 Dec 2026 (afternoon).** Profile now has a working notifications row (M18
+and M13 fixed). A "Turn on" that the system denies without showing its dialog is now treated
+as a permanent denial and opens the app's notification settings, which closes the upgrade gap
+in M17 and L18. New and changed files, re-read for this update:
+- new: `ui/components/NotificationSettingsRow.kt`, `util/NotificationSettings.kt`;
+- changed: `NotificationPromptPolicy.kt`, `NotificationPromptStore.kt`, `MainActivity.kt`,
+  `ProfileScreen.kt`, `ProfileViewModel.kt`, `NotificationPermissionSheet.kt` (footnote),
+  `NotificationPromptPolicyTest.kt` and the debug harness.
+The developer reported 45 policy tests passing and an emulator check of every row state; the
+reviewer did not repeat them.
+
+Line numbers refer to the files as they are on this branch, as of the second update.
 
 ---
 
@@ -49,14 +60,14 @@ prompt is now a modal sheet with honest copy, a persisted 7-day snooze, a 3-dism
 a pure, unit-tested policy. Two issues from the first pass are now fixed. Backing out of the
 system permission dialog is no longer read as a permanent denial (M17), and the sheet's action
 no longer runs after a cancelled hide (L17). The prompt state is also no longer backed up
-(L18, in part). Still open:
-- Profile still has no way to turn notifications on or reach system settings. The sheet's
-  footnote now truthfully points to the phone's Settings instead (M18, in part).
+(L18, in part). Profile now has a notifications row that requests the permission or opens the
+app's notification settings, and the sheet's footnote points to it (M18 and M13 fixed). Still
+open:
 - The prompt is re-armed on every configuration change (H2).
 - Pushes that arrive while the app is in the background never use the app's own notification
   channel (M19).
 
-All three are notification-path issues. They are worth fixing before or soon after the prompt
+Both are notification-path issues. They are worth fixing before or soon after the prompt
 ships, because the prompt makes them more visible.
 
 ---
@@ -287,7 +298,7 @@ dismisses the sheet rather than passing touches through. "Not now" and dismissal
 scrim or back are all recorded through `onDismissRequest` (`:91-96`) and persisted
 (`NotificationPromptStore.kt:44-49`). They snooze the prompt for 7 days and stop it after 3
 (`NotificationPromptPolicy.kt:107-113`). `onResume` now only hides the prompt and never shows
-it (`MainActivity.kt:154-162`). Issues found in the replacement are tracked as M17 (fixed), M18,
+it (`MainActivity.kt:154-162`). Issues found in the replacement are tracked as M17 (fixed), M18 (fixed),
 L17 (fixed), L18 and L20.
 - `MainActivity.kt:123-129`, `NotificationPermissionOverlay.kt:25-30` (as of the 8 Dec review)
 - **What**: `onResume` re-showed the overlay whenever permission was not granted, so "Not Now"
@@ -398,10 +409,13 @@ still backed up (see L18).
   being created (or when it is blank).
 
 #### M13. Notification toggle does not do what it says
-**Status (9 Dec 2026):** still holds. The sheet's footnote no longer points here (it now
-reads "You can change this anytime in your phone's Settings.",
-`NotificationPermissionSheet.kt:234`), but Profile is still the only in-app notification
-control; see M18.
+**Status (9 Dec 2026, second update):** fixed in feature/notification-prompt. The switch and
+`ProfileViewModel.setNotificationsEnabled` are gone. Profile shows the notifications row from
+M18 instead, whose state comes from `areNotificationsEnabled()` and the permission
+(`NotificationSettingsRow.kt:201-219`). Because the old switch could persist
+`isAutoInitEnabled = false`, `registerFcmToken()` now sets it back to `true` before fetching
+the token (`MainActivity.kt:225-237`). Turning notifications off is now done in system
+Settings, which stops delivery. Removing the token on sign-out is still open (H3).
 - `ProfileViewModel.kt:32-39, 84-87`, `ProfileScreen.kt:166-188`
 - **What**: `FirebaseMessaging.isAutoInitEnabled` controls whether a token is auto-generated; it
   does not revoke the existing token or stop delivery, so switching the toggle off has no
@@ -477,11 +491,22 @@ The fix records the outcome of the request instead of the attempt:
   third request showed no system dialog. The reviewer read the code but did not repeat that
   run.
 
-**Known limit (bounded, accepted).** A permission the user already fixed to "denied" in system
-Settings before the app ever asked reads false → false, so it is classified `DISMISSED`. The
-same applies to users who denied twice under the old overlay (L18). The prompt is then shown
-and snoozed up to `MAX_DISMISSALS` (3) times, and each "Turn on" gets no system dialog, rather
-than stopping at once. M18's settings route would cover this case.
+**Known limit (handled since the second update).** Some users had already fixed the
+permission to "denied" before the app tracked it: in system Settings before the app ever
+asked, or by denying twice under the old overlay (L18). For them the rationale reads
+false → false, so the result was classified `DISMISSED`. Each "Turn on" got no system dialog,
+up to `MAX_DISMISSALS` (3) times.
+
+Now a false → false denial that returns within `SILENT_DENIAL_MAX_MILLIS` (500 ms) of the
+launch counts as a silent denial (`NotificationPromptPolicy.isSilentDenial`,
+`NotificationPromptPolicy.kt:32-41, 94-120`). It is recorded as `PERMANENTLY_DENIED` and the
+app's notification settings open. Both the sheet (`MainActivity.kt:75-92`) and the Profile
+row (`NotificationSettingsRow.kt:93-108`) do this.
+
+The developer simulated the case on an API 36 emulator (`pm set-permission-flags ... user-set
+user-fixed`). The framework answered about 35 ms after the launch ("No requestable permission
+in the request"), the flag was stored and the settings page opened. A real back-out needs the
+dialog's enter animation plus a human reaction, so it cannot fall under 500 ms in practice.
 - `MainActivity.kt:67-86, 201-209`, `NotificationPromptPolicy.kt:10-19, 51-55, 57-85, 98-105`,
   `NotificationPromptStore.kt:36-56`
 - **What (as found)**: `onTurnOnNotifications()` persisted `hasRequestedPermission = true`
@@ -497,11 +522,37 @@ than stopping at once. M18's settings route would cover this case.
   request. This is done as described in the status above.
 
 #### M18. The prompt promises a Profile route that cannot turn notifications on; no path to system settings exists
-**Status (9 Dec 2026):** partly fixed (found on this branch). The sheet's footnote is now true:
-"You can change this anytime in your phone's Settings." (`NotificationPermissionSheet.kt:234`).
-The policy KDoc now says Profile has no working route yet (`NotificationPromptPolicy.kt:16-17`).
-Still open: Profile cannot turn notifications on or open system settings, and the app has no
-settings intent anywhere.
+**Status (9 Dec 2026, second update):** fixed in feature/notification-prompt. Profile's "App"
+card now holds `NotificationSettingsRow` (`ProfileScreen.kt:167-169`,
+`ui/components/NotificationSettingsRow.kt`) in place of the switch. Its state comes from the
+pure `NotificationPromptPolicy.settingsRowState` (`NotificationPromptPolicy.kt:121-153`),
+with 10 unit tests. The row matches the iOS row's copy:
+- **"Turn on notifications"** (accent colour). Shown on API 33+ when the permission is not
+  granted and the system will still ask. A tap runs the real request directly, ignoring the
+  prompt's snooze and 3-dismissal cap. The result goes through the same denial tracking as
+  the sheet (`NotificationPromptStore.recordDenial`, `NotificationPromptStore.kt:59-70`). A
+  silent denial opens settings (see M17).
+- **"Notifications · Off ›"** with the hint "Turned off in Settings. Tap to change.". Shown
+  when the denial is permanent or notifications are off at app level on any API level. A tap
+  opens `Settings.ACTION_APP_NOTIFICATION_SETTINGS` with `EXTRA_APP_PACKAGE`, falling back to
+  the app details page (`util/NotificationSettings.kt`).
+- **"Notifications · On ›"**. A tap opens the same settings page.
+
+The row is re-read on every `ON_RESUME` (`LifecycleResumeEffect`) and after each request
+result. The sheet's footnote is back to "You can change this anytime in Profile."
+(`NotificationPermissionSheet.kt:243`), now true.
+
+The developer checked every state on an API 36 emulator through the debug harness, which
+hosts the real row:
+- fresh → Turn on;
+- the first deny stays Turn on;
+- the second deny → Off;
+- Off → settings page;
+- enabling there → On on return;
+- On → settings, disabling there → Turn on (the system asks again), then deny → Off;
+- the silent-denial case above.
+
+The real Profile screen while signed in was not seen.
 - `ProfileScreen.kt:166-188`, `ProfileViewModel.kt:84-91`; as found, also the old footnote
   ("You can change this anytime in Profile.") and the old policy KDoc
 - **What**: the Profile "Push Notifications" switch only flips FCM auto-init (M13). It never
@@ -603,15 +654,14 @@ settings intent anywhere.
   `notification_prompt` SharedPreferences file:
   - *Backup (fixed).* A restored `permanentlyDenied` flag or `dismissCount = 3` would have
     suppressed the prompt on a new device or reinstall that never asked.
-  - *Upgrade.* Users who denied twice under the old overlay have no flag stored. The new sheet
-    shows for them, and "Turn on" returns "denied" instantly with no system dialog. That is
-    classified `DISMISSED` and snoozes, so it can happen up to 3 times (the bounded limit noted
-    in M17). Opening settings in that case (M18's fix) covers it.
+  - *Upgrade (fixed in the second update).* Users who denied twice under the old overlay have
+    no flag stored, so the sheet can still show for them once. "Turn on" now gets a silent
+    denial, which is recorded as permanent and opens the app's notification settings (M17).
   - *Per device, not per user.* This is the right granularity for an OS permission. Note that
     user B on a shared device inherits user A's snooze and dismissals.
-  - *Debug harness.* `NotificationPromptPreviewActivity` deliberately skips the store but
-    launches the real system request
-    (`app/src/debug/.../NotificationPromptPreviewActivity.kt:105-113`). Testing with it changes
+  - *Debug harness.* `NotificationPromptPreviewActivity`'s prompt screen deliberately skips the
+    store but launches the real system request. Its `--es screen profile` screen hosts the real
+    `NotificationSettingsRow`, which does write the store. Either way, testing with it changes
     the OS denial state that the main app later reads. For example, two denials in the harness
     put the main app into the bounded false → false case above.
   - *Main-thread reads.* The first access in `shouldShowNotificationPrompt()` loads the prefs
@@ -649,11 +699,8 @@ settings intent anywhere.
 2. **Stop listener fan-out (C2)**: convert the per-emission `launch { collect }` chains to
    `flatMapLatest` + `stateIn`; replace `CeremoniesViewModel.fetchCategoryCount` with a
    server-side `categoryCount` backfill.
-3. **Finish the notification-prompt follow-ups.** M17 and L17 are done, the L18 backup
-   exclusion is done and the M18 footnote is corrected. Remaining:
-   - **M18:** give Profile a real "turn on" path that requests the permission or opens
-     `ACTION_APP_NOTIFICATION_SETTINGS`. Also use that intent as the "Turn on" action when the
-     system will not show its dialog.
+3. **Finish the notification-prompt follow-ups.** M13, M17, M18 and L17 are done, as are the
+   L18 backup and upgrade points. Remaining:
    - **H2:** stop re-arming the prompt on recreation (see step 5).
    - **M16:** add a small test around the Activity's snapshot-and-classify wiring.
 4. **Persist navigation across configuration changes (H1)**: `NavKey` + `rememberNavBackStack`,
@@ -735,8 +782,9 @@ are checked in order:
 2. Signed in only.
 3. Not already granted.
 4. Not permanently denied. This means a persisted `permanentlyDenied` flag and
-   `shouldShowRequestPermissionRationale` still `false`. The flag is set only when the
-   rationale went from true before the request to false after it (`classifyDenial`, see M17).
+   `shouldShowRequestPermissionRationale` still `false`. The flag is set when the rationale
+   went from true before the request to false after it, or on a silent denial (`classifyDenial`,
+   see M17).
 5. Fewer than 3 dismissals.
 6. Not within 7 days of the last dismissal (a backwards clock keeps it snoozed).
 
@@ -752,15 +800,17 @@ the permission in Settings. It never shows it, so returning from the system dial
 re-open the sheet before the result arrives.
 
 **Tests and debug tools.**
-- `NotificationPromptPolicyTest` has 24 unit tests covering the policy, including
-  `classifyDenial` and the back-out regression. The developer reported them passing on
-  9 Dec 13:28; the reviewer did not run them.
+- `NotificationPromptPolicyTest` has 45 unit tests covering the policy, including
+  `classifyDenial`, the back-out regression, silent denials and the Profile row mapping. The
+  developer reported them passing on 9 Dec (second update); the reviewer did not run them.
 - A debug-only `NotificationPromptPreviewActivity` (`app/src/debug/`, registered only in
   `app/src/debug/AndroidManifest.xml`, exported for `adb shell am start`) shows the sheet over
-  a fake home screen for screenshots, without touching the persisted state. Because it is
+  a fake home screen for screenshots, without touching the persisted state. With
+  `--es screen profile` it shows the real Profile notifications row in a Profile-style card;
+  that screen does use the persisted state. Because it is
   confined to the `debug` source set, it is merged only into `devDebug`/`prodDebug`, and the
   release manifest does not contain it (`app/build.gradle.kts:45-56` defines only `release`
   plus the default `debug`).
 
-Open items from this review: M18 (Profile route), M19, L18 (remaining points), L19, L20, and the
-recreation half of H2. M17 and L17 are fixed.
+Open items from this review: M19, L18 (remaining points), L19, L20, and the recreation half of
+H2. M13, M17, M18 and L17 are fixed.
