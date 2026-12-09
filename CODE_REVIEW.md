@@ -162,6 +162,24 @@ launch. It reproduced on the Samsung against DEV and is fixed in the app (`cf251
   part done (the backend check is still needed); H2's "loop that sign-out and deletion cannot
   cancel" no longer holds.
 
+**Second review, 10 Dec 2026, of `b17ab01..e8ca60a`.** Three Opus reviewers, then a skeptic per
+area, reviewed the M43 and L55 fix independently. They found no regression for users who never
+delete their account. Four findings were confirmed. All are open and recorded below: M44 (another
+device re-creates a deleted profile; existed before this branch) and L69, L70 and L71. They were
+not fixed overnight: each is narrow, and the backend `updateFcmToken` existence check (M38) closes
+all three re-creation variants (M44, L69, L71) at once. Checked and found fine:
+- normal-user registration (`sendLock` is released before each retry wait);
+- account A deleted, then B signing in (the block is keyed by uid);
+- the wall-clock window and the backup exclusion;
+- `onNewToken` caught up once a block clears;
+- `RetryWithDelays` behaving as before;
+- `commit()` making the marker durable before the request goes out;
+- no start-up ANR (the commits on the main thread are tiny and the waits suspend);
+- `CancellationException` rethrown everywhere.
+
+Not covered by any test: `PushTokenManager`'s wiring, `checkAccountStillExists` and
+`PendingDeletionPrefs` (M16).
+
 **Full review refresh, 10 Dec 2026, at `39005f8`.** Branch `fix/signup-token-and-delete-account`.
 Commits since `c6fa749`:
 - `030ffa0` added the 9 Dec (evening) review; `1b49551` fixed sign-out for the next account (H9);
@@ -967,7 +985,8 @@ coroutine per drag event. Cites: `CeremonyDetailScreen.kt:718-910` (`:788-794`),
 tested through `registerTokenGuarded`, and removing them fails tests. Still untested:
 `PushTokenManager` and `AuthRepository` themselves (`PendingDeletionPrefs`, the `reload()` mapping
 and which calls go through the guard), except where `AccountDeletion.run`'s required steps enforce
-the order. `RetryWithDelaysTest`'s default-sleep test now measures the wait.
+the order (the second review of `e8ca60a` found the same gap). `RetryWithDelaysTest`'s
+default-sleep test now measures the wait.
 **Status (10 Dec 2026, `39005f8`):** partly fixed. Added since `c6fa749`: `SignOutStateTest` (9),
 `CompetitionLoaderTest` (13), `NotificationChannelsTest` (8), `UserProfileFieldsTest` (14),
 `RetryWithDelaysTest` (8) and `AccountDeletionTest` (11; the five added in `39005f8` test the pure
@@ -1642,6 +1661,7 @@ profile behind. Still open:
   re-create the profile: M38's backend check is still needed.
 - If the server deletes `users/{uid}` and then fails before `deleteUser` (H10, L65), the account
   still exists, so after 5 minutes the app registers again and develop re-creates the profile.
+- The second review of `e8ca60a` confirmed four open edges: M44, L69, L70 and L71.
 
 **Earlier status (10 Dec 2026, `39005f8`):** new; the next-launch sequence is inferred. Area D.
 - `ProfileViewModel.kt:83-93` (`viewModelScope`, Activity-scoped per C1), `AccountDeletion.kt:31-45`,
@@ -1670,6 +1690,27 @@ profile behind. Still open:
   the marker and says the deletion didn't finish; offline keeps it. Run the call in an app-scoped
   job, not `viewModelScope`, and on a client error re-check a few times with delays before
   reporting failure. Backend: M38's `getUser(uid)` check.
+
+#### M44. Another device signed in to the same account can re-create the deleted profile
+**Status (10 Dec 2026, `e8ca60a`):** new from the second review; open. Existed before this branch
+(M38). The fix is on the backend.
+- `PushTokenManager.kt:83-89, 103-114`, `MainActivity.kt:101-107`,
+  `AWFFirebaseMessagingService.kt:33`, `AndroidManifest.xml:20-36`; develop `users.ts:156-165`; M38,
+  M43.
+- **What**: the pending-deletion marker (M43) is local to the device that ran the deletion. A second
+  Android device, or iOS or web, still signed in to the account has no marker, so it sends its
+  token straight away. On Android that happens from the auth listener on a cold start
+  (`MainActivity.kt:101-107`, then `PushTokenManager.kt:83-89`) or from `onNewToken`
+  (`AWFFirebaseMessagingService.kt:33`). `onCall` does not check revocation, so the unexpired ID
+  token passes, and `updateFcmToken` then `tx.set`s a full profile.
+
+  Rotation: the review's triage set rotation aside because the manifest declares `configChanges`
+  at line 35. That line is `TrailerPlayerActivity`'s; `MainActivity` (lines 20-31) declares none.
+  A rotation therefore recreates it, and its auth listener sends again (H2). This adds an Android
+  trigger without changing the fix.
+- **Fix**: backend: in `updateFcmToken`, check that the Auth user exists (`getAuth().getUser(uid)`)
+  before creating a missing `users/{uid}`, or never create there (M38). This also closes L69 and
+  L71.
 
 ### Low
 
@@ -2302,6 +2343,54 @@ profile behind. Still open:
   - **Fix**: keep the banner inside the status-bar inset (for example a thin strip or a corner
     label), or pad the app content below it on dev builds.
 
+*Low findings from the second review of `e8ca60a` (10 Dec 2026), all open:*
+
+- **L69** — A kill straight after a successful deletion can bring back the deleted session with no
+  block. **Status (10 Dec 2026, `e8ca60a`):** new; open. The window is milliseconds.
+  - `AccountDeletion.kt:58-59`, `PendingDeletionResolver.kt:120-121`, `PendingDeletionPrefs.kt`;
+    firebase-auth 23.2.0 `zzby.zza`.
+  - **What**: on success the app calls `signOutLocally()` and then `endTokenBlock()`. The marker is
+    cleared with `commit()`, at once. Firebase Auth writes its sign-out with `remove` then
+    `apply()`, which is queued for about 100 ms. A hard kill in that gap leaves the deleted user's
+    session on disk with no marker, so the next launch sends the token and develop re-creates the
+    profile (M38). The resolver's "gone" branch (`PendingDeletionResolver.kt:120-121`) has the same
+    order.
+  - **Fix**: the backend check (M38, M44). On the client, leave the marker after a successful
+    deletion and let the next start clear it: a restored session is then found gone and signed
+    out.
+- **L70** — A Delete retried during a re-check round can end that round still blocked. The
+  account then sends no token until the next start or sign-in. **Status (10 Dec 2026,
+  `e8ca60a`):** new; open.
+  - `PushTokenManager.kt:103-114, 139-152`, `PendingDeletionResolver.kt:53, 145-151`.
+  - **What**: a failed Delete starts a re-check round. A second Delete that also fails joins the
+    active round: `PushTokenManager.kt:139-152` reuses the running `Deferred`. The round's delays
+    (330 s in all, `PendingDeletionResolver.kt:53`) count from the round's own start (`:145-151`),
+    not from the new marker. Its last check can therefore find the account still there with less
+    than 300 s since the new start, and end STILL_PENDING. The same happens when the phone is
+    offline for the whole round.
+    - The account still exists, but sends stay blocked until the next Activity creation or
+      sign-in.
+    - `onNewToken` is dropped silently meanwhile (`registerToken`, `PushTokenManager.kt:103-114`).
+    - Only a token that rotates in that gap is lost; the server keeps the old one.
+  - **Fix**: start a new round when the marker changes, or schedule another round when one ends
+    STILL_PENDING. Log a blocked `onNewToken`.
+- **L71** — The resolver erases the block when nobody is signed in, so a quick sign-out and
+  sign-in during a running deletion can re-create the profile. **Status (10 Dec 2026,
+  `e8ca60a`):** new; open.
+  - `PendingDeletionResolver.kt:69, 109-116`, `PushTokenManager.kt:83-89`.
+  - **What**: `decide` returns CLEAR when nobody is signed in (`:69`), and `resolveOnce` then
+    clears the marker (`:109-116`). The scenario:
+    1. A Delete gets an early client error while the server is still running.
+    2. The user signs out and straight back in to the same account by email. This works because
+       the server deletes the Auth user last.
+    3. A re-check that runs while nobody is signed in clears the block.
+    4. The sign-in sends with `settleFirst=false`. If that lands after the server deletes
+       `users/{uid}`, it re-creates the profile.
+
+    It needs a sign-out and sign-in within the server's remaining run time.
+  - **Fix**: the backend check (M38, M44). On the client, keep the marker while nobody is signed
+    in. Clear it only on "gone", after the window, or when a different account signs in.
+
 ---
 
 ## 3. Recommended next steps (priority order)
@@ -2317,7 +2406,8 @@ profile behind. Still open:
   H10: move the cleanup to a retried `auth.user().onDelete` trigger or a collection-group query,
   set matching timeouts on server and client, throw when `deleteUser` fails, and refuse to
   re-create a profile whose Auth user is gone. M38 comes from develop's create branch, which PROD
-  does not have yet, so ideally fix it in the same PROD deploy.
+  does not have yet, so ideally fix it in the same PROD deploy. The same check closes M44, L69 and
+  L71.
 - **Stop the back-stack crashes (M28, M41).** Pop only when the caller's entry is still on top,
   and route the leave's `onSuccess` through the same guard.
 - **Tighten the security rules (M39, M30, L58).** Competitions and participants readable only by
@@ -2331,7 +2421,8 @@ profile behind. Still open:
   serialize token registration around sign-out and deletion, scrub or disclose `notificationLogs`,
   and publish a web deletion route for Play. *(10 Dec, `f63f3e4`: the marker and the blocking of
   token sends around deletion and sign-out are done in the app. Open: await `deleteToken()`,
-  tell the user when an interrupted deletion did not finish, M38's backend check, and L64.)*
+  tell the user when an interrupted deletion did not finish, M38's backend check, and L64. The
+  second review of `e8ca60a` adds M44 and L69-L71; the backend check closes M44, L69 and L71.)*
 - **Finish the push lifecycle (M20, M21, M22).** Check `awards_alerts` in the Profile row, retry
   the retire after an offline sign-out, and clear the tray and the pending route on sign-out and
   deletion.
