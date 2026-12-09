@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only harness: adb shell am start -n <appId>/com.aamsco.awardswithfriends.debug.NotificationPromptPreviewActivity -->
+        <activity
+            android:name="com.aamsco.awardswithfriends.debug.NotificationPromptPreviewActivity"
+            android:exported="true"
+            android:theme="@style/Theme.AwardsWithFriends" />
+    </application>
+</manifest>
