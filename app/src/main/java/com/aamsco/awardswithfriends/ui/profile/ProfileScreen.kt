@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,8 @@ fun ProfileScreen(
     val context = LocalContext.current
 
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountFinalDialog by remember { mutableStateOf(false) }
 
     // Show error snackbar
     val snackbarHostState = remember { SnackbarHostState() }
@@ -187,6 +190,7 @@ fun ProfileScreen(
                 OutlinedButton(
                     onClick = { showSignOutDialog = true },
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !uiState.isDeletingAccount,
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     )
@@ -199,6 +203,33 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Sign Out")
                 }
+            }
+
+            // Delete Account (CODE_REVIEW.md H6): two confirmations, as on iOS.
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { showDeleteAccountDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !uiState.isDeletingAccount && !uiState.isSigningOut,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Delete Account")
+                }
+                Text(
+                    text = "This will permanently delete your account and all associated data.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)
+                )
             }
         }
     }
@@ -238,6 +269,76 @@ fun ProfileScreen(
                 TextButton(
                     onClick = { showSignOutDialog = false },
                     enabled = !uiState.isSigningOut
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Close the final dialog when a deletion ends. On success the app has already moved to the
+    // login screen; on failure the error shows in the snackbar and the user stays signed in.
+    LaunchedEffect(uiState.isDeletingAccount) {
+        if (!uiState.isDeletingAccount) showDeleteAccountFinalDialog = false
+    }
+
+    // First confirmation.
+    if (showDeleteAccountDialog && !uiState.isDeletingAccount) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountDialog = false },
+            title = { Text("Delete Account") },
+            text = {
+                Text("Are you sure you want to delete your account? This action cannot be undone.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        showDeleteAccountFinalDialog = true
+                    }
+                ) {
+                    Text("Delete Account", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Final confirmation. It stays open, and cannot be dismissed, while the deletion runs.
+    if (showDeleteAccountFinalDialog || uiState.isDeletingAccount) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isDeletingAccount) showDeleteAccountFinalDialog = false
+            },
+            title = { Text("Final Confirmation") },
+            text = {
+                Text(
+                    if (uiState.isDeletingAccount) "Deleting your account…"
+                    else "This permanently deletes your account and all your data: competitions " +
+                        "you created (for everyone in them), your picks in competitions you " +
+                        "joined, and your ceremony votes. Are you absolutely sure?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.deleteAccount() },
+                    enabled = !uiState.isDeletingAccount
+                ) {
+                    if (uiState.isDeletingAccount) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                    } else {
+                        Text("Yes, Delete My Account", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteAccountFinalDialog = false },
+                    enabled = !uiState.isDeletingAccount
                 ) {
                     Text("Cancel")
                 }

@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Activity-scoped (CODE_REVIEW.md C1), so it outlives a sign-out and serves the next account. The
  * flag is therefore cleared when a sign-out ends, however it ends, and again whenever auth
  * reports signed out (CODE_REVIEW.md H9).
+ *
+ * The ViewModel keeps a second instance for account deletion, which also ends in a sign-out (H6).
  */
 class SignOutState {
     private val _isSigningOut = MutableStateFlow(false)

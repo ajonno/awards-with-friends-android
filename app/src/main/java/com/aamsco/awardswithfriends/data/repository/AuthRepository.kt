@@ -1,6 +1,7 @@
 package com.aamsco.awardswithfriends.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -10,11 +11,15 @@ import com.aamsco.awardswithfriends.data.source.FirestoreDataSource
 import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -79,8 +84,7 @@ class AuthRepository @Inject constructor(
             val authResult = auth.signInWithCredential(firebaseCredential).await()
             val user = authResult.user ?: throw Exception("Sign in failed")
 
-            // Create/update user document
-            createOrUpdateUserDocument(user)
+            saveProfileThenRegisterToken(user)
 
             return user
         } else {
@@ -99,8 +103,7 @@ class AuthRepository @Inject constructor(
         val result = auth.createUserWithEmailAndPassword(email, password).await()
         val user = result.user ?: throw Exception("Sign up failed")
 
-        // Create user document
-        createOrUpdateUserDocument(user)
+        saveProfileThenRegisterToken(user)
 
         return user
     }
@@ -119,37 +122,82 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /**
+     * Deletes the signed-in account and all its data on the server, then signs out locally
+     * (CODE_REVIEW.md H6). The `deleteAccount` callable deletes the Firebase Auth user with the
+     * Admin SDK, so no recent sign-in is needed. Throws if the deletion failed; the user then
+     * stays signed in, with their push token. See [AccountDeletion].
+     */
     suspend fun deleteAccount() {
-        cloudFunctionsDataSource.deleteAccount()
-        auth.currentUser?.delete()?.await()
+        AccountDeletion.run(
+            deleteOnServer = { cloudFunctionsDataSource.deleteAccount() },
+            accountIsGone = { isCurrentAccountGone() },
+            signOutLocally = { auth.signOut() }
+        )
     }
 
     // ==================== Helpers ====================
 
-    private suspend fun createOrUpdateUserDocument(user: FirebaseUser) {
-        val userDoc = firestore.collection("users").document(user.uid)
-        val snapshot = userDoc.get().await()
-
-        if (!snapshot.exists()) {
-            // Create new user
-            val newUser = hashMapOf(
-                "uid" to user.uid,
-                "email" to (user.email ?: ""),
-                "displayName" to (user.displayName ?: user.email?.substringBefore("@") ?: "User"),
-                "photoURL" to user.photoUrl?.toString(),
-                "createdAt" to com.google.firebase.Timestamp.now(),
-                "updatedAt" to com.google.firebase.Timestamp.now()
-            )
-            userDoc.set(newUser).await()
-        } else {
-            // Update existing user
-            val updates = hashMapOf<String, Any>(
-                "updatedAt" to com.google.firebase.Timestamp.now()
-            )
-            user.displayName?.let { updates["displayName"] = it }
-            user.photoUrl?.let { updates["photoURL"] = it.toString() }
-            userDoc.update(updates).await()
+    /**
+     * True if the server no longer has the signed-in Auth user. Throws when that cannot be told,
+     * for example offline.
+     */
+    private suspend fun isCurrentAccountGone(): Boolean {
+        val user = auth.currentUser ?: return true
+        return try {
+            user.reload().await()
+            false
+        } catch (e: FirebaseAuthInvalidUserException) {
+            true
         }
+    }
+
+    /**
+     * After a sign-up or Google sign-in: fill in the profile, then send this device's push token.
+     *
+     * The token is sent after the profile write so that `users/{uid}` exists by then: a backend
+     * whose `updateFcmToken` only updates fails on a missing document (CODE_REVIEW.md M23).
+     * MainActivity's auth listener also sends it as soon as auth changes; both are safe, because the
+     * profile write is a merge that never touches `fcmTokens`.
+     *
+     * A failed profile write does not fail the sign-in. The user is already signed in by then, and
+     * the backend's `onUserCreated` and `updateFcmToken` create the document if it is missing.
+     */
+    private suspend fun saveProfileThenRegisterToken(user: FirebaseUser) {
+        try {
+            writeUserProfile(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to write user profile", e)
+        }
+        pushTokenManager.registerCurrentTokenInBackground()
+    }
+
+    /**
+     * Fills in missing profile fields in `users/{uid}` with one merge write, read and written in a
+     * transaction (CODE_REVIEW.md M12, M23). It never writes `fcmTokens` and never replaces a
+     * stored display name or photo. See [UserProfileFields].
+     */
+    private suspend fun writeUserProfile(user: FirebaseUser) {
+        val userDoc = firestore.collection("users").document(user.uid)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(userDoc)
+            val data = HashMap<String, Any>(
+                UserProfileFields.fieldsToWrite(
+                    stored = snapshot.data,
+                    uid = user.uid,
+                    email = user.email,
+                    authDisplayName = user.displayName,
+                    photoUrl = user.photoUrl?.toString()
+                )
+            )
+            val now = Timestamp.now()
+            if (!snapshot.exists()) data["createdAt"] = now
+            data["updatedAt"] = now
+            transaction.set(userDoc, data, SetOptions.merge())
+            null
+        }.await()
     }
 
     private fun getWebClientId(): String {
@@ -162,5 +210,9 @@ class AuthRepository @Inject constructor(
                 context.packageName
             )
         )
+    }
+
+    private companion object {
+        const val TAG = "AuthRepository"
     }
 }

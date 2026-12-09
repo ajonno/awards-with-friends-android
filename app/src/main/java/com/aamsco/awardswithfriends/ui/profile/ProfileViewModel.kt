@@ -1,6 +1,7 @@
 package com.aamsco.awardswithfriends.ui.profile
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aamsco.awardswithfriends.data.repository.AuthRepository
@@ -15,6 +16,7 @@ import javax.inject.Inject
 data class ProfileUiState(
     val user: FirebaseUser? = null,
     val isSigningOut: Boolean = false,
+    val isDeletingAccount: Boolean = false,
     val error: String? = null
 )
 
@@ -31,6 +33,9 @@ class ProfileViewModel @Inject constructor(
 
     private val signOutState = SignOutState()
 
+    /** A deletion ends in a sign-out, so it uses the same kind of guard, cleared the same way. */
+    private val deleteAccountState = SignOutState()
+
     init {
         _uiState.update {
             it.copy(user = auth.currentUser)
@@ -41,6 +46,7 @@ class ProfileViewModel @Inject constructor(
         viewModelScope.launch {
             authRepository.authStateFlow.collect { user ->
                 signOutState.onAuthStateChanged(signedIn = user != null)
+                deleteAccountState.onAuthStateChanged(signedIn = user != null)
                 _uiState.update { it.copy(user = user) }
             }
         }
@@ -49,14 +55,40 @@ class ProfileViewModel @Inject constructor(
                 _uiState.update { it.copy(isSigningOut = signingOut) }
             }
         }
+        viewModelScope.launch {
+            deleteAccountState.isSigningOut.collect { deleting ->
+                _uiState.update { it.copy(isDeletingAccount = deleting) }
+            }
+        }
     }
 
-    /** Ignored while a sign-out is already running. Can take a few seconds (token removal). */
+    /**
+     * Ignored while a sign-out or an account deletion is already running. Can take a few seconds
+     * (token removal).
+     */
     fun signOut() {
+        if (deleteAccountState.isSigningOut.value) return
         viewModelScope.launch {
             signOutState.run { authRepository.signOut() }
                 ?.exceptionOrNull()
                 ?.let { e -> _uiState.update { it.copy(error = e.message) } }
+        }
+    }
+
+    /**
+     * Deletes the account and all its data, then signs out (CODE_REVIEW.md H6). Ignored while a
+     * sign-out or a deletion is already running. On failure the user stays signed in and
+     * [ProfileUiState.error] says so.
+     */
+    fun deleteAccount() {
+        if (signOutState.isSigningOut.value) return
+        viewModelScope.launch {
+            deleteAccountState.run { authRepository.deleteAccount() }
+                ?.exceptionOrNull()
+                ?.let { e ->
+                    Log.w(TAG, "Account deletion failed", e)
+                    _uiState.update { it.copy(error = DELETE_FAILED_MESSAGE) }
+                }
         }
     }
 
@@ -94,5 +126,11 @@ class ProfileViewModel @Inject constructor(
 
     fun clearError() {
         _uiState.update { it.copy(error = null) }
+    }
+
+    private companion object {
+        const val TAG = "ProfileViewModel"
+        const val DELETE_FAILED_MESSAGE =
+            "Couldn't delete your account. Check your connection and try again."
     }
 }
