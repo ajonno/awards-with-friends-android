@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
+import com.aamsco.awardswithfriends.util.openAppNotificationSettings
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionSheet
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
@@ -67,19 +69,23 @@ class MainActivity : ComponentActivity() {
     /** shouldShowRequestPermissionRationale just before the last system request (kept across recreation). */
     private var rationaleBeforeRequest = false
 
+    /** SystemClock.elapsedRealtime() when the last system request was launched (kept across recreation). */
+    private var requestStartedAtElapsed = 0L
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (!granted) {
             val rationaleAfter = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-            when (NotificationPromptPolicy.classifyDenial(rationaleBeforeRequest, rationaleAfter)) {
-                // The system will not show its dialog again: stop offering a dead-end prompt.
-                NotificationPromptPolicy.DenialOutcome.PERMANENTLY_DENIED ->
-                    notificationPromptStore.markPermanentlyDenied()
-                // First "Don't allow", or Back / tap outside the dialog: treat like "Not now".
-                NotificationPromptPolicy.DenialOutcome.FIRST_DENIAL,
-                NotificationPromptPolicy.DenialOutcome.DISMISSED ->
-                    notificationPromptStore.recordDismissal(System.currentTimeMillis())
+            val elapsed = SystemClock.elapsedRealtime() - requestStartedAtElapsed
+            notificationPromptStore.recordDenial(
+                NotificationPromptPolicy.classifyDenial(rationaleBeforeRequest, rationaleAfter, elapsed),
+                System.currentTimeMillis()
+            )
+            // The system answered without showing its dialog, so the user's "Turn on" tap would
+            // otherwise do nothing: take them to the page where they can turn it on.
+            if (NotificationPromptPolicy.isSilentDenial(rationaleBeforeRequest, rationaleAfter, elapsed)) {
+                openAppNotificationSettings()
             }
         }
         showNotificationPrompt.value = false
@@ -107,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
         super.onCreate(savedInstanceState)
         rationaleBeforeRequest = savedInstanceState?.getBoolean(KEY_RATIONALE_BEFORE_REQUEST) ?: false
+        requestStartedAtElapsed = savedInstanceState?.getLong(KEY_REQUEST_STARTED_AT) ?: 0L
 
         // Listen to auth state changes
         firebaseAuth.addAuthStateListener(authStateListener)
@@ -149,6 +156,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         // The system dialog can outlive a rotation; keep the snapshot for its result callback.
         outState.putBoolean(KEY_RATIONALE_BEFORE_REQUEST, rationaleBeforeRequest)
+        outState.putLong(KEY_REQUEST_STARTED_AT, requestStartedAtElapsed)
     }
 
     override fun onResume() {
@@ -204,6 +212,7 @@ class MainActivity : ComponentActivity() {
             // Compared with the value in the result callback to tell a real denial from Back.
             rationaleBeforeRequest =
                 shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            requestStartedAtElapsed = SystemClock.elapsedRealtime()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -216,6 +225,9 @@ class MainActivity : ComponentActivity() {
     private fun registerFcmToken() {
         activityScope.launch {
             try {
+                // The old Profile switch could turn FCM auto-init off, and that setting persists.
+                // The switch is gone (CODE_REVIEW.md M13), so restore the default here.
+                FirebaseMessaging.getInstance().isAutoInitEnabled = true
                 val token = FirebaseMessaging.getInstance().token.await()
                 cloudFunctionsDataSource.updateFcmToken(token)
                 Log.d(TAG, "FCM token registered: $token")
@@ -229,6 +241,7 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "MainActivity"
         private const val NOTIFICATION_PROMPT_DELAY_MS = 1_500L
         private const val KEY_RATIONALE_BEFORE_REQUEST = "rationaleBeforeRequest"
+        private const val KEY_REQUEST_STARTED_AT = "requestStartedAtElapsed"
     }
 }
 

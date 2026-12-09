@@ -2,6 +2,7 @@ package com.aamsco.awardswithfriends.data.repository
 
 import android.content.Context
 import androidx.core.content.edit
+import com.aamsco.awardswithfriends.util.NotificationPromptPolicy.DenialOutcome
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -52,6 +53,19 @@ class NotificationPromptStore @Inject constructor(
     fun markPermanentlyDenied() {
         prefs.edit {
             putBoolean(KEY_PERMANENTLY_DENIED, true)
+        }
+    }
+
+    /**
+     * Records a classified "denied" result from the system dialog. Shared by the prompt sheet
+     * (MainActivity) and the Profile notifications row, so both track denials the same way.
+     */
+    fun recordDenial(outcome: DenialOutcome, nowMillis: Long) {
+        when (outcome) {
+            // The system will not show its dialog again: stop offering a dead-end prompt.
+            DenialOutcome.PERMANENTLY_DENIED -> markPermanentlyDenied()
+            // First "Don't allow", or Back / tap outside the dialog: treat like "Not now".
+            DenialOutcome.FIRST_DENIAL, DenialOutcome.DISMISSED -> recordDismissal(nowMillis)
         }
     }
 
