@@ -114,11 +114,12 @@ marked `main`. App cites are at `39005f8`: the reports' line numbers still match
 
 Checks: 131 unit tests pass at `39005f8` (126 at `960f648`, `b3f3171` and `95e948a`, plus 5 new).
 `assembleDevDebug` and `lintDevDebug` passed at `b3f3171`, `95e948a` and `39005f8` (lint 0
-errors, 71 warnings, none new). The orchestrator ran dev builds on a Samsung against DEV (develop `126e141`), reading
-`users/{uid}` and Auth with the Admin SDK:
-- Six email sign-ups (t1-t6), each read from +0 to +45 s: no account lost its push token (t1's
-  arrived at +10 s, the others had one at every read). At `960f648` the client's profile write
-  was refused twice (PERMISSION_DENIED); from `b3f3171` on it landed every time.
+errors, 71 warnings, none new). The orchestrator ran dev builds on a Samsung against DEV
+(develop `126e141`), reading `users/{uid}` and Auth with the Admin SDK:
+- Six email sign-ups (t1-t6), each read from +0 to +45 s: no account lost its push token. t1's
+  was missing at +6 s and present from +10 s; t2-t6 had exactly one from the first read that
+  found the document (+0 or +3 s). At `960f648` the client's profile write was refused twice
+  (PERMISSION_DENIED); from `b3f3171` on it landed every time.
 - Six in-app deletions: the dialog could not be dismissed, the app returned to Login, and the Auth
   user and `users/{uid}` were gone after 23-51 s, close to the function's 60 s default (H10).
 - Sign-out removed the test account's token on DEV (1 to 0); signing back in registered one.
@@ -1141,9 +1142,10 @@ account, because develop lets any signed-in user read any competition (see M39).
 
 #### M23. A new account can lose its push token on first sign-in
 **Status (10 Dec 2026, `39005f8`):** partly fixed: fixed in the app and on DEV, still open on PROD.
-On DEV no device sign-up lost its token: t2-t6 had one at every read from +0 to +45 s, and t1's
-arrived by +10 s (registration came 9-11 s after sign-up, cause unknown) and stayed. develop's
-`onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
+On DEV no device sign-up lost its token. t2-t6 had exactly one from the first read that found the
+document (+0 s for t4-t6, +3 s for t2 and t3) to +45 s. t1's document had none at +6 s and one from
++10 s on (registration came 9-11 s after sign-up, cause unknown), so t1 did not have a token
+straight away. develop's `onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
 write never touches `fcmTokens`, and registration follows it, retrying after 2, 5 and 15 s while the
 same uid is signed in. `b3f3171` fixed the profile write itself. At `960f648` it was a transaction:
 when the backend created the document between its read and its commit, develop's rules refused the
