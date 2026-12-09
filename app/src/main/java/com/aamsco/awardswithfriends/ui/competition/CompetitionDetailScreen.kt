@@ -54,7 +54,8 @@ fun CompetitionDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.error) {
         uiState.error?.let { error ->
-            snackbarHostState.showSnackbar(error)
+            // The "not available" screen already says what went wrong.
+            if (!uiState.isUnavailable) snackbarHostState.showSnackbar(error)
             viewModel.clearError()
         }
     }
@@ -80,7 +81,7 @@ fun CompetitionDetailScreen(
                     }
                 },
                 actions = {
-                    if (!isOwner) {
+                    if (!isOwner && competition != null && !uiState.isUnavailable) {
                         IconButton(onClick = {
                             // Show invite friends sheet
                             competition?.let { comp ->
@@ -505,7 +506,7 @@ private fun StatusBadge(status: CompetitionStatus) {
     }
 }
 
-/** Shown when the competition was deleted, the id is wrong (for example from an old notification), or it could not be read. */
+/** Shown when the server says the competition does not exist (deleted, or a wrong id from an old notification), or it could not be read. */
 @Composable
 private fun CompetitionUnavailable(
     onNavigateBack: () -> Unit,
@@ -523,7 +524,7 @@ private fun CompetitionUnavailable(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "It may have been deleted, or you may not be a member.",
+            text = "It may have been deleted.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

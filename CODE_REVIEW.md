@@ -511,15 +511,32 @@ still backed up (see L18).
   - `gradle.properties`: enable `org.gradle.caching=true` and `org.gradle.configuration-cache=true`.
 
 #### M10. Deleted or inaccessible competition shows an infinite spinner
-**Status (9 Dec 2026, late evening):** fixed in feature/notification-prompt (found again in the
-push-tap tests: a `player_joined` tap with an unknown competition id spun forever). A missing
-document, or a load error with no competition yet, now sets `isUnavailable`, and the screen shows
-"Competition not available" with a Back button (`CompetitionViewModel.kt`,
-`CompetitionDetailScreen.kt` `CompetitionUnavailable`). `initialize()` with a new id now cancels
-the previous competition listener and resets the state, so a missing competition never shows the
-one opened before it (the C1 bleed for this screen; the category and vote listeners still
-outlive it, M29). Checked on an API 36 emulator from killed, background and foreground taps; no
-unit test, because the ViewModel needs Firebase-backed repositories (M36).
+**Status (9 Dec 2026, night):** fixed in feature/notification-prompt, with two follow-up fixes
+from the independent review of ec060d6.
+- **ec060d6** (found in the push-tap tests: a `player_joined` tap with an unknown competition id
+  spun forever): the screen shows "Competition not available" with a Back button
+  (`CompetitionDetailScreen.kt` `CompetitionUnavailable`), and `initialize()` with a new id
+  resets the state.
+- **Follow-up, offline:** ec060d6 treated any missing document as gone, but offline with nothing
+  cached Firestore reports a missing document *from the cache*, which falsely said "not
+  available". The detail screen now listens through `competitionSnapshotFlow`
+  (`FirestoreDataSource.kt`, `MetadataChanges.INCLUDE`, carrying `metadata.isFromCache` in
+  `CompetitionSnapshot`), and only a missing document *from the server* sets `isUnavailable`; a
+  cache miss keeps the spinner until the server answers. `competitionFlow` and its other callers
+  (Leaderboard, Category) are unchanged.
+- **Follow-up, retry:** after a listener error, `initialize()` with the same id returned early and
+  never listened again. It now returns early only while the listener is still running
+  (`CompetitionLoader.isListeningTo`).
+- The listening logic moved into `CompetitionLoader.kt`, with 13 unit tests
+  (`CompetitionLoaderTest`): server miss, cache-only miss, cache miss then server answer, error
+  before and after data, same id while listening and after an error, switching ids, and a late
+  update from the old listener being ignored.
+- Switching competitions now also cancels the previous categories and votes listeners, and the
+  categories listener restarts only when the ceremony changes, not on every competition update
+  (this screen's part of C1 and M29; the unused listeners themselves remain, M29).
+- Screen: the copy is "It may have been deleted." (any signed-in user can read a competition, so
+  "not a member" could not happen); Invite Friends is hidden; no error snackbar over it.
+- Checked on an API 36 emulator from killed, background and foreground taps, and offline.
 
 **Earlier status (9 Dec 2026):** still holds
 - `CompetitionDetailScreen.kt:107-117`, `CompetitionViewModel.kt:43-61`

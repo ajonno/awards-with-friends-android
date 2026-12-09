@@ -2,6 +2,7 @@ package com.aamsco.awardswithfriends.data.source
 
 import com.aamsco.awardswithfriends.data.model.*
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.tasks.await
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
@@ -80,6 +81,18 @@ class FirestoreDataSource @Inject constructor(
             .document(competitionId)
             .snapshots()
             .map { it.toObject<Competition>() }
+    }
+
+    /**
+     * Like [competitionFlow], but says whether each reading came from the cache, and also emits
+     * when only that changes (MetadataChanges.INCLUDE). So a missing document read from the cache
+     * offline is followed by the server's answer once the device is back online.
+     */
+    fun competitionSnapshotFlow(competitionId: String): Flow<CompetitionSnapshot> {
+        return firestore.collection("competitions")
+            .document(competitionId)
+            .snapshots(MetadataChanges.INCLUDE)
+            .map { CompetitionSnapshot(it.toObject<Competition>(), it.metadata.isFromCache) }
     }
 
     // ==================== Ceremonies ====================

@@ -1,6 +1,7 @@
 package com.aamsco.awardswithfriends.data.repository
 
 import com.aamsco.awardswithfriends.data.model.Competition
+import com.aamsco.awardswithfriends.data.model.CompetitionSnapshot
 import com.aamsco.awardswithfriends.data.model.Participant
 import com.aamsco.awardswithfriends.data.model.Vote
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
@@ -27,6 +28,10 @@ class CompetitionRepository @Inject constructor(
 
     fun competitionFlow(competitionId: String): Flow<Competition?> {
         return firestoreDataSource.competitionFlow(competitionId)
+    }
+
+    fun competitionSnapshotFlow(competitionId: String): Flow<CompetitionSnapshot> {
+        return firestoreDataSource.competitionSnapshotFlow(competitionId)
     }
 
     suspend fun createCompetition(name: String, ceremonyYear: String, event: String?): Map<String, Any> {

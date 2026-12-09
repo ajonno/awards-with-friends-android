@@ -21,7 +21,7 @@ data class CompetitionDetailUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
     val isLeaving: Boolean = false,
-    /** The competition does not exist (deleted, or a bad id from a notification) or could not be read. */
+    /** The server says the competition does not exist (deleted, or a bad id from a notification), or it could not be read. */
     val isUnavailable: Boolean = false
 )
 
@@ -32,58 +32,54 @@ class CompetitionViewModel @Inject constructor(
 ) : ViewModel() {
 
     private var competitionId: String = ""
-    private var competitionJob: Job? = null
+    private var categoriesJob: Job? = null
+    private var categoriesKey: String? = null
+    private var votesJob: Job? = null
 
     private val _uiState = MutableStateFlow(CompetitionDetailUiState())
     val uiState: StateFlow<CompetitionDetailUiState> = _uiState.asStateFlow()
 
+    private val competitionLoader = CompetitionLoader(
+        scope = viewModelScope,
+        uiState = _uiState,
+        source = competitionRepository::competitionSnapshotFlow,
+        onCompetition = ::loadCategoriesFor
+    )
+
     fun initialize(competitionId: String) {
-        if (this.competitionId == competitionId) return // Already initialized
-        // This ViewModel is Activity-scoped (CODE_REVIEW.md C1): start the new competition from a
-        // clean state, so a missing one never shows the previous competition.
-        competitionJob?.cancel()
-        _uiState.value = CompetitionDetailUiState()
+        // Same competition still being listened to: nothing to do. After a listener error this
+        // is false, so opening the screen again listens again.
+        if (competitionLoader.isListeningTo(competitionId)) return
+        // This ViewModel is Activity-scoped (CODE_REVIEW.md C1): stop the previous competition's
+        // listeners and start from a clean state, so nothing from it shows on this one.
+        categoriesJob?.cancel()
+        categoriesKey = null
+        votesJob?.cancel()
         this.competitionId = competitionId
-        loadCompetition()
+        competitionLoader.start(competitionId)
         loadVotes()
     }
 
-    private fun loadCompetition() {
-        competitionJob = viewModelScope.launch {
-            competitionRepository.competitionFlow(competitionId)
-                .catch { e ->
-                    _uiState.update {
-                        it.copy(
-                            error = e.message,
-                            isLoading = false,
-                            isUnavailable = it.competition == null
-                        )
-                    }
-                }
-                .collect { competition ->
-                    // A missing document arrives as null: show "not available" instead of
-                    // waiting for categories that will never load (CODE_REVIEW.md M10).
-                    _uiState.update {
-                        it.copy(
-                            competition = competition,
-                            isUnavailable = competition == null,
-                            isLoading = if (competition == null) false else it.isLoading
-                        )
-                    }
-                    competition?.let {
-                        // Use ceremonyYear and event if available, otherwise fall back to ceremonyId
-                        if (it.ceremonyYear.isNotEmpty()) {
-                            loadCategories(it.ceremonyYear, it.event)
-                        } else {
-                            loadCategoriesByCeremonyId(it.ceremonyId)
-                        }
-                    }
-                }
+    /** Starts the categories listener for [competition]'s ceremony, unless it is already running. */
+    private fun loadCategoriesFor(competition: Competition) {
+        // Use ceremonyYear and event if available, otherwise fall back to ceremonyId
+        val key = if (competition.ceremonyYear.isNotEmpty()) {
+            "year:${competition.ceremonyYear}|${competition.event}"
+        } else {
+            "id:${competition.ceremonyId}"
+        }
+        if (key == categoriesKey && categoriesJob?.isActive == true) return
+        categoriesJob?.cancel()
+        categoriesKey = key
+        categoriesJob = if (competition.ceremonyYear.isNotEmpty()) {
+            loadCategories(competition.ceremonyYear, competition.event)
+        } else {
+            loadCategoriesByCeremonyId(competition.ceremonyId)
         }
     }
 
-    private fun loadCategories(ceremonyYear: String, event: String?) {
-        viewModelScope.launch {
+    private fun loadCategories(ceremonyYear: String, event: String?): Job {
+        return viewModelScope.launch {
             ceremonyRepository.categoriesFlow(ceremonyYear, event)
                 .catch { e ->
                     _uiState.update { it.copy(error = e.message, isLoading = false) }
@@ -101,8 +97,8 @@ class CompetitionViewModel @Inject constructor(
         }
     }
 
-    private fun loadCategoriesByCeremonyId(ceremonyId: String) {
-        viewModelScope.launch {
+    private fun loadCategoriesByCeremonyId(ceremonyId: String): Job {
+        return viewModelScope.launch {
             ceremonyRepository.categoriesFlowByCeremonyId(ceremonyId)
                 .catch { e ->
                     _uiState.update { it.copy(error = e.message, isLoading = false) }
@@ -119,7 +115,7 @@ class CompetitionViewModel @Inject constructor(
     }
 
     private fun loadVotes() {
-        viewModelScope.launch {
+        votesJob = viewModelScope.launch {
             competitionRepository.myVotesFlow(competitionId)
                 .catch { /* ignore vote loading errors */ }
                 .collect { votes ->
