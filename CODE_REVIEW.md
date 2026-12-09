@@ -408,3 +408,23 @@ set `android.minimumVersion` above the installed version with `forceUpdate=false
 once), tick `forceUpdate` (blocking screen appears live), then lower the minimum (app
 unblocks). The gate also re-attaches its listener on sign-in, so signed-in users are covered
 under the current rules.
+
+**Update, 9 Dec 2026 — dev end-to-end check done.** With the public-read rule deployed on the
+dev project, all six cases from the spec were run live on an API 36 emulator (dev flavor,
+`1.4.0-dev`): missing `android` map, optional dialog (once per launch, Later sticks across
+listener re-fires, Update opens the custom `storeUrl` or the Play listing), forced blocker
+before sign-in (back, taps, home/reopen and cold start all stay blocked), live unblock within
+seconds by lowering the minimum or unticking force, equality (`1.4` == `1.4.0`) and bad data
+(`abc`) treated as up to date. One hole was found and fixed: when the forced state arrived
+while a text field had focus (email sign-in screen), the keyboard stayed up over the blocker,
+typing still reached the hidden fields and the IME's Done action fired a real
+`signInWithPassword` call; clearing focus once on entry was not enough either, because Tab /
+D-pad traversal re-entered the hidden form. `MainActivity` now leaves the nav graph out of the
+composition while the state is `Forced` (so nothing behind the blocker can take focus or
+input; Activity-scoped ViewModels, see C1, keep running) and `ForceUpdateScreen` clears focus and hides the keyboard on entry. Trade-off: when the
+block lifts the app resumes at its start destination, not the screen it was on. Verified on the
+rebuilt APK: Tab/D-pad/text/Enter under the blocker produce no auth call (Enter presses
+"Update now"). Still untested: signed-in screens (a dialog or bottom sheet already open when the
+forced state arrives lives in its own window and may stay tappable above the blocker; the
+optional dialog being replaced by the blocker was checked signed out and is fine), and the
+`PERMISSION_DENIED` re-attach path, which cannot fire on dev and has no unit test.
