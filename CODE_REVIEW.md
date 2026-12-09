@@ -113,7 +113,7 @@ launch. It reproduced on the Samsung against DEV and is fixed in the app (`cf251
     settles the marker with `reload()`:
     - "user not found": sign out on this device only and clear it;
     - the account still exists: stay blocked until 5 minutes after the deletion started, because
-      the server may still be deleting (t9 existed at relaunch and was gone 33 s later); then clear
+      the server may still be deleting (t9 still existed at relaunch and was gone about 20 s later); then clear
       it and register the token. This replaces the review's "clear the marker and allow";
     - any other answer, offline included: stay blocked. Checks repeat 5-60 s apart for about
       5.5 minutes, then again at the next start or sign-in.
@@ -130,16 +130,19 @@ launch. It reproduced on the Samsung against DEV and is fixed in the app (`cf251
     the whole 120 s poll, and the marker was cleared.
   - t9: killed 4 s in, relaunched 5 s later while the server was still deleting. It logged
     "account EXISTS, sending stays blocked" at about +2, +7 and +18 s. The server removed
-    `users/{uid}` at about +18 s, before the Auth user (the window a token send would have
-    re-created it in), and the app signed out at +33 s. No token was sent; `users/{uid}` stayed
+    `users/{uid}` and the Auth user between +15 and +18 s (reads 3 s apart can't order them), and
+    the app's next check signed out at about +33 s. No token was sent; `users/{uid}` stayed
     absent to the end of the 120 s poll, about 85 s after Login.
   - t10: a normal deletion reached Login after 51 s; profile and Auth user absent at +0, +30 and
     +60 s; marker cleared.
   - t11 (final): killed 4 s after the final confirm, relaunched 65 s later. The app signed out
     to Login about 2 s after relaunch, sent no token, and `users/{uid}` was absent in all 40
     reads over 120 s; the marker was cleared.
-  - Sign-ups: t7 (at `b17ab01`) had no token at +0 and +3 s and one from +6 s; t8-t11 each had
-    one from the first read that found the profile (+3 s) to +45 s.
+  - t12 (final): a normal deletion reached Login after 51 s; profile and Auth user absent at +0,
+    +30 and +60 s; marker cleared.
+  - Sign-ups: t8-t11 each had one token from the first read that found the profile (+3 s) to
+    +45 s. t7 (at `b17ab01`) and t12 (final) had none at +0 and +3 s (t12 an empty `fcmTokens` at
+    +3 s) and one from +6 s to +45 s.
   - Alba: on the final build, 1 token after the reinstall, 0 after sign-out, 1 after signing in
     again and still 1 after 20 s, name kept (the same 1, 0, 1 on the earlier build).
   - Not run on a device: an offline relaunch (unit-tested only), the 5-minute "still exists"
@@ -1221,8 +1224,9 @@ account, because develop lets any signed-in user read any competition (see M39).
 On DEV no device sign-up lost its token. t2-t6 had exactly one from the first read that found the
 document (+0 s for t4-t6, +3 s for t2 and t3) to +45 s. t1's document had none at +6 s and one from
 +10 s on (registration came 9-11 s after sign-up, cause unknown), so t1 did not have a token
-straight away. Later runs: t7 (`b17ab01`) had none at +0 and +3 s and one from +6 s; t8-t11
-(`cf251e2` and `f63f3e4`) had one from +3 s, the first read that found the document, to +45 s. develop's `onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
+straight away. Later runs: t8-t11 (`cf251e2` and `f63f3e4`) had one from +3 s, the first read that
+found the document, to +45 s; t7 (`b17ab01`) and t12 (`f63f3e4`) had none at +0 and +3 s and one
+from +6 s to +45 s. develop's `onUserCreated` and `updateFcmToken` are transactional and never clear tokens; the client's profile
 write never touches `fcmTokens`, and registration follows it, retrying after 2, 5 and 15 s while the
 same uid is signed in. `b3f3171` fixed the profile write itself. At `960f648` it was a transaction:
 when the backend created the document between its read and its commit, develop's rules refused the
