@@ -56,8 +56,41 @@ keeps this branch's statuses for those findings:
 - H2: the auth-listener leak is fixed; the recreation half stays open.
 No finding about the force-update gate itself was made stale by the notification work.
 
-Line numbers refer to the files as they are on this branch after the merge. `MainActivity.kt`
-citations were refreshed; the merge did not change other notification files.
+**Push-fix merge and full review, 9 Dec 2026 (evening).** `fix/push-notifications` (`93b72e1`)
+was merged as `c6fa749`, without its notification-switch logic. It adds `PushTokenManager`, the
+`removeFcmToken` callable awaited on sign-out (5 s timeout, token retired if removal fails),
+`ic_notification`, the `competition_updates` default channel and icon for background pushes, and
+notification taps that open the competition or ceremony (`PushRoute`, `NavGraph`,
+`MainActivity` launch intent and `onNewIntent`, `launchMode="singleTop"`).
+
+The whole app was then reviewed again as merged: every source file, the manifests, Gradle
+files, resources and the backend (`~/src-react/awardswithfriends`, branch `develop` at
+`e32812f`). Four reviewers each read one area in full (shell, push and notifications;
+competitions and data layer; ceremonies, home and billing; build, security, auth and tests).
+Results:
+- Fixed by this merge: M13 (completed), M19 (client side).
+- Partly fixed: H3 (the client is done; `removeFcmToken` exists only on the backend branches
+  `fix/push-notifications` and `fix/users-read-private`, not on `develop` or `main`), M5
+  (competition taps open the competition; ceremony taps reach only the Ceremonies tab until
+  the backend sends `ceremonyYear`), M7 (the token is no longer logged; the chatty logs remain),
+  L10 (the icon is fixed; `serviceScope` is not).
+- **Not** fixed: the "What remains" part of H2. The merge only moved the token call into
+  `PushTokenManager`; registration and prompt scheduling still re-run on every recreation.
+- New: H9, M20–M36 and L21–L54, added at the end of each severity section.
+
+The build (`assembleDevDebug assembleProdRelease`), all 68 unit tests and lint (0 errors) passed
+on `c6fa749`. The merged dev build was smoke-tested on an API 36 emulator, signed in: launch,
+Profile row ("Turn on notifications" with the permission not granted), and a ceremony push
+intent delivered through `onNewIntent` (it switched to the Ceremonies tab). No crash. The
+first launch after install, run while Gradle and other emulators were loading the host, showed
+"isn't responding" once (input dispatch timeout) and logged one failed token registration. In
+the same window `system_server` logged its own 5 s binder stalls and CPU pressure was about 79%,
+and the main thread was running, not blocked. The relaunch was clean and registered the token,
+and a second install-then-launch on a quiet machine had no ANR.
+Sign-out (the token removal, the 5 s timeout and the retire fallback) was not run on a device.
+
+Line numbers in the findings updated on 9 Dec (evening) refer to `c6fa749`. Older `MainActivity.kt`
+citations elsewhere in this file predate the push-fix merge and are about 25 lines low.
 
 ---
 
@@ -101,7 +134,14 @@ ships, because the prompt makes them more visible.
 
 #### C1. Screen ViewModels are Activity-scoped: listeners leak and state bleeds between screens and users
 **Status (9 Dec 2026):** still holds
-- `app/build.gradle.kts:103-105` (Navigation 3 runtime/ui only), `app/src/main/java/com/aamsco/awardswithfriends/ui/navigation/NavGraph.kt:52-60`
+- `app/build.gradle.kts:103-105` (Navigation 3 runtime/ui only), `app/src/main/java/com/aamsco/awardswithfriends/ui/navigation/NavGraph.kt:90-98`
+  (cited as `:52-60` before the push-fix merge; those lines are now the push-route effect)
+- *Added 9 Dec (evening).* More effects found in the full review: `initialize(newId)` never
+  resets `_uiState`, and the previous id's collectors keep writing, so competition B's detail
+  screen can show A's name, invite code and owner actions, `toggleInactive()` can pair B's id
+  with A's status (`CompetitionViewModel.kt:143-156`), the leaderboard shows A's participants
+  with no spinner, and ceremony B briefly shows ceremony A's categories and votes
+  (`CeremonyDetailViewModel.kt:51-60, 75-144`). See also H9 and M27.
 - **What**: `NavDisplay` is used with the default entry decorators only. `hiltViewModel()` inside
   each `entry {}` therefore resolves to the *Activity's* `ViewModelStore`, because
   `androidx.lifecycle:lifecycle-viewmodel-navigation3` / `rememberViewModelStoreNavEntryDecorator()`
@@ -171,7 +211,15 @@ ships, because the prompt makes them more visible.
   or to the ViewModel. This also gives you process-death restoration for free.
 
 #### H2. `MainActivity` leaks: auth listener and coroutine scope are never released, FCM registration repeats on every recreation
-**Status (9 Dec 2026):** partly fixed — the auth listener is now a field and is removed in
+**Status (9 Dec 2026, evening):** still partly fixed. The push-fix merge did **not** fix the
+"What remains" part: `registerFcmToken()` (`MainActivity.kt:301-312`) now calls
+`PushTokenManager.registerCurrentToken()`, but it still runs in the never-cancelled
+`activityScope` (`:75`) and still re-runs, with `scheduleNotificationPrompt()`, on every
+recreation (`:111-113`). Each recreation now also sets `isAutoInitEnabled = true`
+(`PushTokenManager.kt:35`), and on the fix-branch backend each `updateFcmToken` also runs a
+`users` array-contains query. Line numbers below predate the merge.
+
+**Earlier status (9 Dec 2026):** partly fixed — the auth listener is now a field and is removed in
 `onDestroy` (`MainActivity.kt:103-116, 128, 215-219`), and the delayed prompt now runs in
 `lifecycleScope` and is cancelled on destroy (`MainActivity.kt:222-228`). Still open:
 `activityScope` is never cancelled, and FCM registration plus prompt scheduling still run again
@@ -207,7 +255,20 @@ on every recreation (details below).
   `activityScope` with `lifecycleScope`, or cancel it in `onDestroy`.
 
 #### H3. FCM token is never removed on sign-out: notifications for a signed-out account keep arriving
-**Status (9 Dec 2026):** still holds (backend still has no `removeFcmToken` / `arrayRemove`)
+**Status (9 Dec 2026, evening):** partly fixed. The client is done: `AuthRepository.signOut()`
+removes the token while still signed in, then signs out, then retires the token with
+`deleteToken()` if removal failed (`AuthRepository.kt:110-120`; `PushTokenManager.kt:53-79`;
+`CloudFunctionsDataSource.kt:104-112`). The backend callable is not on `develop` or `main`;
+it exists only on the local branches `fix/push-notifications` (`users.ts:197-228`, sound: it
+requires auth, validates the token and removes it from the caller's own document) and
+`fix/users-read-private`. Against `develop` every sign-out fails the callable after up to 5 s
+and falls back to `deleteToken()`, which stops delivery when online. `develop` never prunes
+dead tokens (`getInvalidTokens`, `notifications.ts:143`, is never called), so the comments
+"the backend then drops it" (`AuthRepository.kt:115-116`, `PushTokenManager.kt:72-73`) are true
+only with the fix-branch backend. Still open: the offline case (M21), deploying the backend
+(M24), and `deleteAccount` (unreachable, H6).
+
+**Earlier status (9 Dec 2026):** still holds (backend still has no `removeFcmToken` / `arrayRemove`)
 - `AuthRepository.kt:108-110`, `MainActivity.kt:276-289`, backend `functions/src/users.ts:72-91`
   (`fcmTokens: arrayUnion(token)`).
 - **What**: on sign-in the device token is added to `users/{uid}.fcmTokens` and is never
@@ -229,7 +290,14 @@ on every recreation (details below).
   genuinely app-scoped, observe `authStateFlow` and reset on `null`.
 
 #### H5. Purchase flow can get stuck in a disabled "purchasing" state, and restore reports failure before it has run
-**Status (9 Dec 2026):** still holds
+**Status (9 Dec 2026, evening):** still holds, and is wider than written. `isPurchasing` and
+`isRestoring` are never cleared once a flow launches; the button sticks on every non-OK result
+and on PENDING (`BillingRepository.kt:44-48, 157`), and Restore is disabled while it sticks
+(`PaywallScreen.kt:160`). A disconnected client or missing product returns `false` with no
+message (`:177-187`), and nothing calls `clearError()`. Citations: `PaywallViewModel.kt:48-91`,
+`BillingRepository.kt:37-49, 155-173, 175-210`. See also M35.
+
+**Earlier status (9 Dec 2026):** still holds
 - `PaywallViewModel.kt:57-72, 74-91`, `BillingRepository.kt:37-49, 206-210`
 - **What**: `purchase()` sets `isPurchasing = true` and relies on `hasCompetitionsAccess`
   flipping to clear it. If the user cancels the Play sheet, the repository only logs
@@ -272,6 +340,22 @@ or `ceremonyVotes.ts`)
   payment themselves (they do not appear to), so today the paywall is cosmetic.
 - **Fix**: send `purchaseToken` to a callable that verifies it with the Play Developer API
   and writes an entitlement onto the user document; have the functions check that entitlement.
+
+
+#### H9. After one sign-out, the next account in the same process cannot sign out
+**Status (9 Dec 2026, evening):** new. Predates the push-fix merge; the merge makes it worse.
+- `ProfileViewModel.kt:38-47`, `ProfileScreen.kt:207-226`, `PushTokenManager.kt:53-69`
+- **What**: `signOut()` sets `isSigningOut = true` and resets it only on an exception.
+  `ProfileViewModel` is Activity-scoped (C1), so it survives sign-out and the next sign-in.
+  For the next account the confirm button is `enabled = !uiState.isSigningOut` (`:218`), so it
+  stays disabled with a spinner until the process dies. (Read from the code; not run.) Since the
+  merge, `signOut()` also waits on the network for up to 5 s (`removeFcmToken`, and on `develop`
+  always the full timeout because the callable does not exist, H3). The dialog closes before
+  the call (`ProfileScreen.kt:215-216`), so no progress is shown and the app stays usable as
+  the old user during the wait.
+- **Fix**: reset `isSigningOut` in a `finally`; keep the dialog open, or show a blocking progress
+  state, until `signOut()` returns. The proper fix is C1; until then reset Profile state from
+  `authStateFlow` (H4).
 
 ### Medium
 
@@ -331,7 +415,16 @@ L17 (fixed), L18 and L20.
   is modal. (Done as described in the status line, with SharedPreferences instead of DataStore.)
 
 #### M5. Notification deep-link payload is never consumed
-**Status (9 Dec 2026):** still holds
+**Status (9 Dec 2026, evening):** partly fixed by the push-fix merge. The service copies the data
+map into the extras (`AWFFirebaseMessagingService.kt:43-50`), `PushRoute.fromExtras` parses them
+(`PushRoute.kt:23-31`), `MainActivity` reads the launch intent on a fresh start and handles
+`onNewIntent` (`MainActivity.kt:85, 132-134, 223-228`), and the graph navigates
+(`NavGraph.kt:50-81`). `player_joined` carries `competitionId`, so competition taps work. On
+`develop`, `new_ceremony` and `voting_locked` send no `ceremonyYear` or `event` (they are added
+only on the backend's `fix/push-notifications`), so every ceremony tap opens only the Ceremonies
+tab and pops the back stack. Remaining issues: M22, L23, L24, L25, L51.
+
+**Earlier status (9 Dec 2026):** still holds
 - `AWFFirebaseMessagingService.kt:49-53`, `MainActivity.kt` (no `onNewIntent`/extras handling)
 - **What**: message data is copied into the launch intent but nothing reads it, so tapping a
   notification just opens the app at its start destination. The CLAUDE.md spec calls for
@@ -359,7 +452,12 @@ L17 (fixed), L18 and L20.
   HTML-escape on insertion, and call `webView.destroy()` in `AndroidView(onRelease = ...)`.
 
 #### M7. Sensitive values and chatty debug logs ship in release builds
-**Status (9 Dec 2026):** still holds (the FCM-token log moved to `MainActivity.kt:284`)
+**Status (9 Dec 2026, evening):** partly fixed. No token value is logged any more
+(`MainActivity.kt:307`, `AWFFirebaseMessagingService.kt:28`, `PushTokenManager.kt:61, 66, 77`).
+The chatty logs remain: about 25 calls in `BillingRepository.kt` (`:38-207`),
+`CeremoniesViewModel.kt:68-71, 81, 83, 94, 99`, and no `-assumenosideeffects` rule.
+
+**Earlier status (9 Dec 2026):** still holds (the FCM-token log moved to `MainActivity.kt:284`)
 - `MainActivity.kt:284` (logs the FCM token), `BillingRepository.kt` (purchase/product details),
   `CeremoniesViewModel.kt:68-71, 81-83, 99` (per-ceremony dumps on every emission),
   `proguard-rules.pro` (no log stripping).
@@ -438,6 +536,9 @@ M18 instead, whose state comes from `areNotificationsEnabled()` and the permissi
 `isAutoInitEnabled = false`, `registerFcmToken()` now sets it back to `true` before fetching
 the token (`MainActivity.kt:276-289`). Turning notifications off is now done in system
 Settings, which stops delivery. Removing the token on sign-out is still open (H3).
+*Evening:* complete after the push-fix merge, whose switch logic was dropped on purpose. The
+auto-init reset moved to `PushTokenManager.registerCurrentToken()` (`PushTokenManager.kt:33-38`,
+called from `MainActivity.kt:306`). Token removal on sign-out is now H3's partial status.
 - `ProfileViewModel.kt:32-39, 84-87`, `ProfileScreen.kt:166-188`
 - **What**: `FirebaseMessaging.isAutoInitEnabled` controls whether a token is auto-generated; it
   does not revoke the existing token or stop delivery, so switching the toggle off has no
@@ -499,6 +600,11 @@ also on this branch. The developer reported all 68 unit tests passing after the 
   branches; there are no ViewModel, repository or Compose tests. Given the listener/scoping bugs
   above, start with `HomeViewModel`/`CompetitionViewModel` tests using fake repositories and
   `runTest`, then a Compose test for the paywall and the update gate.
+- *Added 9 Dec (evening).* The push-fix merge adds untested code: `PushTokenManager` (timeout,
+  retire on failure), `PushRoute.fromExtras`, the `AuthRepository.signOut` ordering and the
+  `NavGraph` push-route effect. The listener and `PERMISSION_DENIED` re-attach path of
+  `AppVersionGateRepository` is also untested (only `resolve()` is). See M36 for why most of
+  this cannot be written with the current test dependencies.
 
 #### M17. Dismissing the system permission dialog without choosing is recorded as a permanent denial
 **Status (9 Dec 2026):** fixed in feature/notification-prompt (found and fixed on this branch).
@@ -602,7 +708,14 @@ The real Profile screen while signed in was not seen.
   show its dialog (the bounded case in M17). The footer and KDoc are already corrected.
 
 #### M19. Background pushes bypass the app's notification channel
-**Status (9 Dec 2026):** new (predates this branch; first found in this review)
+**Status (9 Dec 2026, evening):** fixed on the client by the push-fix merge.
+`AndroidManifest.xml:46-52` sets `default_notification_channel_id` to `competition_updates`
+(matching `AWFFirebaseMessagingService.CHANNEL_ID`, created in `AwardsWithFriendsApp.kt:25-34`)
+and `default_notification_icon` to `@drawable/ic_notification`. Setting `channelId` on the
+backend is now optional (it is on the backend's `fix/push-notifications`). Upgraded installs
+keep the old fallback channel (L26), and the Profile row ignores a blocked channel (M20).
+
+**Earlier status (9 Dec 2026):** new (predates this branch; first found in this review)
 - `AwardsWithFriendsApp.kt:25-34`, `AWFFirebaseMessagingService.kt:45-76`, `AndroidManifest.xml`
   (no `<meta-data>`), backend `functions/src/notifications.ts:55-59`
 - **What**: the backend sends `notification` + `data` messages through
@@ -619,6 +732,196 @@ The real Profile screen while signed in was not seen.
   `<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="competition_updates" />`
   and `default_notification_icon` (a monochrome icon, see L10) to the manifest, and/or set
   `android: { notification: { channelId: "competition_updates" } }` in `sendAndLogNotification`.
+
+
+#### M20. The Profile row says "On" while the Competition Updates channel is blocked
+**Status (9 Dec 2026, evening):** new
+- `NotificationSettingsRow.kt:201-219` (`:214`), `NotificationPromptPolicy.kt:140-153`
+- **What**: the row's "enabled" input is `areNotificationsEnabled()` alone. A user who blocks the
+  "Competition Updates" channel keeps that true, so the row shows "On". Since the push-fix merge
+  every push, foreground and background, goes to that one channel (M19), so blocking it stops
+  all of them while Profile reports On.
+- **Fix**: treat the state as on only when `areNotificationsEnabled()` is true and
+  `getNotificationChannelCompat("competition_updates")?.importance != IMPORTANCE_NONE`;
+  otherwise OFF. Optionally open `ACTION_CHANNEL_NOTIFICATION_SETTINGS`. Add a policy input and
+  tests.
+
+#### M21. A sign-out that fails or happens offline leaves the device receiving the old account's pushes
+**Status (9 Dec 2026, evening):** new
+- `AuthRepository.kt:110-120`, `PushTokenManager.kt:53-79`, `AWFFirebaseMessagingService.kt:39-73`
+- **What**: offline, `removeFcmToken` fails and `deleteToken()` also fails (it needs the network).
+  The failure is only logged (`:76-78`) and never retried, so the token stays valid and stays on
+  the old account. After reconnecting, that account's pushes keep arriving; `onMessageReceived`
+  shows foreground ones with no auth check. With `develop`'s backend this path runs on every
+  sign-out, and `develop`'s `updateFcmToken` does not strip the token from other users, so the
+  next person to sign in can get both accounts' pushes (the original H3 symptom). The fix-branch
+  backend (`removeTokenFromOtherUsers`) covers this only once someone signs in.
+- **Fix**: persist a "retire pending" flag and retry `deleteToken()` at the next start or with a
+  network-constrained WorkManager job; drop messages in `onMessageReceived` when signed out;
+  deploy the backend (M24).
+
+#### M22. Tray notifications and a pending push route carry over to the next account
+**Status (9 Dec 2026, evening):** new
+- `MainActivity.kt:114-118, 132-134, 223-228`, `NavGraph.kt:47-51`
+- **What**: sign-out neither clears `pendingPushRoute` nor cancels notifications (no
+  `cancelAll()` anywhere), and the graph deliberately holds a route that arrives while signed out
+  until the next sign-in. If account B taps A's notification, or signs in after one was tapped,
+  B is taken to A's competition. `develop`'s rules let any signed-in user read any competition
+  (`firestore.rules:84`), so B sees a competition they are not in, or M10's endless spinner.
+- **Fix**: `NotificationManagerCompat.cancelAll()` in `signOut()`; clear `pendingPushRoute` on
+  sign-out; ignore routes that arrive while signed out; handle not-found / not-a-participant in
+  the detail screen (M10).
+
+#### M23. A new account can lose its push token on first sign-in
+**Status (9 Dec 2026, evening):** new (mostly predates the merge)
+- `AuthRepository.kt:98-106, 129-143`, `MainActivity.kt:111-112, 301-312`; backend `develop`
+  `users.ts:34-43, 89-92`
+- **What**: on sign-up or a first Google sign-in three writes race: the auth listener's
+  `updateFcmToken` (a plain `update()` on `develop`, which fails if the document does not exist
+  yet), the client's `createOrUpdateUserDocument` (`get()` then `set()` without merge, no
+  `fcmTokens`), and `develop`'s `onUserCreated` (`set()` with `fcmTokens: []`). A `set()` landing
+  after the token write wipes it; the failure is only logged. The token returns at the next
+  start or recreation, so the first session misses pushes. (Interleaving inferred.) The
+  fix-branch backend fixes the server side; the client's non-merge `set()` still can wipe it.
+- **Fix**: `set(..., SetOptions.merge())` in the client (as in M12), and register the token after
+  the user document is written, or retry on failure.
+
+#### M24. The two backend push branches must be deployed together
+**Status (9 Dec 2026, evening):** new (backend; a deployment dependency of H3 and M5)
+- Backend branches `fix/push-notifications` (`users.ts:135-191, 197-228`) and
+  `fix/users-read-private` (`2509b7d`); `develop` `firestore.rules:31-33`
+- **What**: the fix-branch `updateFcmToken` strips the caller's token from every other user.
+  Under `develop`'s rules every signed-in user can read every profile, including `fcmTokens`. So
+  with `fix/push-notifications` alone, any user could read a victim's token and register it to
+  themselves, taking the victim's notifications. `fix/users-read-private` closes this by making
+  profiles readable only by the owner or an admin. The Android app reads only its own profile
+  (inferred from `AuthRepository.kt:130`, `FirestoreDataSource.kt:34, 41`), so it is unaffected.
+- **Fix**: deploy `fix/users-read-private` with or before `fix/push-notifications`, never the
+  latter alone.
+
+#### M25. Competition detail and invite text say "Unknown Event"
+**Status (9 Dec 2026, evening):** new
+- `Competition.kt:24, 30-31`; used at `CompetitionDetailScreen.kt:86, 174, 250`, `InviteBottomSheet.kt:33`
+- **What**: `eventDisplayName` falls back to "Unknown Event" when `ceremonyName` is empty, and
+  nothing writes `ceremonyName` on competitions (`competitions.ts:92-105`, `types.ts:75-86`). The
+  header reads "2026 Unknown Event" and invites say "Join my Unknown Event competition!". The Home
+  card is right because it resolves through `eventTypes` (`HomeScreen.kt:197`); iOS resolves
+  from `event`.
+- **Fix**: resolve the name from `competition.event` through a shared event-type lookup (move
+  `HomeViewModel.getEventDisplayName` into a repository); drop `ceremonyName` and `eventType`.
+
+#### M26. Competition status values do not match the backend
+**Status (9 Dec 2026, evening):** new
+- `Competition.kt:34-45`
+- **What**: Android expects `"completed"` and maps anything unknown to `OPEN`. The backend writes
+  `"closed"` (`admin.ts:772`) and declares `"complete"` (`types.ts:73`). A closed competition
+  shows an "Open" badge (`CompetitionCard.kt:121`, `CompetitionDetailScreen.kt:167`) and is
+  counted as open in `CeremonyDetailViewModel.kt:89` (inferred).
+- **Fix**: add `CLOSED`, accept "complete" and "completed", default unknown values to a
+  non-open state.
+
+#### M27. Leaving one competition blocks leaving the next (state bleed, C1)
+**Status (9 Dec 2026, evening):** new
+- `CompetitionViewModel.kt:127-136`, `CompetitionDetailScreen.kt:406-412`
+- **What**: after a successful leave, `isLeaving` is never reset and the ViewModel is
+  Activity-scoped, so for every later competition the Leave dialog's confirm button is disabled
+  with a spinner until the Activity is recreated.
+- **Fix**: reset `_uiState` in `initialize` when the id changes, or fix C1.
+
+#### M28. The leave flow has no progress or re-entry guard, and navigates blindly
+**Status (9 Dec 2026, evening):** new
+- `CompetitionDetailScreen.kt:359-364, 398, 401-412`, `CompetitionViewModel.kt:127-136`,
+  `NavGraph.kt:147-149`; backend `competitions.ts:337-370`
+- **What**: the dialog closes before the call, so its spinner never shows; the Leave card stays
+  tappable, so a second call can go out; the backend leave is read-then-batch with no
+  transaction, so two calls can decrement `participantCount` twice (inferred). `onSuccess` runs
+  from `viewModelScope` and pops whatever is on top, even if the user has already backed out
+  (popping the root would leave an empty back stack, inferred crash). The copy "Your votes will
+  be deleted" is wrong: picks in `ceremonyVotes` are kept (iOS has the same copy).
+- **Fix**: guard on `isLeaving` and show progress outside the dialog; emit a one-shot navigation
+  event; use a transaction on the backend; correct the copy.
+
+#### M29. `CompetitionViewModel` keeps listeners for data the screen never shows
+**Status (9 Dec 2026, evening):** new
+- `CompetitionViewModel.kt:43-109`, `CompetitionDetailScreen.kt:118-388`
+- **What**: the screen has no category or vote UI, but the ViewModel keeps a categories
+  listener, a votes listener and a duplicate competition listener, and the spinner waits on the
+  unrendered categories query (which also worsens M10).
+- **Fix**: delete `loadCategories`, `loadCategoriesByCeremonyId`, `loadVotes` and helpers, and
+  clear `isLoading` on the first competition emission; or build the specified "Make Your Picks"
+  sections.
+
+#### M30. Other players' picks are hidden only by the client
+**Status (9 Dec 2026, evening):** new (backend rules)
+- `firestore.rules:140-143`, `LeaderboardViewModel.kt:30-31`, `FirestoreDataSource.kt:176-188`,
+  `CeremonyRepository.kt:62-68`
+- **What**: `match /ceremonyVotes/{voteId} { allow read: if isAuthenticated(); }`, so any client
+  can query anyone's picks before results. In the app, `canViewPicks = status != "open"`, which
+  is also true for "inactive" and while the competition is null: an owner can set the
+  competition Inactive, browse everyone's picks and reactivate it.
+- **Fix**: allow reads only where `resource.data.odUserId == request.auth.uid`; serve other
+  players' picks through a callable that checks the lock state. On the client allow
+  `canViewPicks` only for locked, closed or complete.
+
+#### M31. "Reactivate" always sets the status to "open"
+**Status (9 Dec 2026, evening):** new (backend, reachable from Android)
+- backend `competitions.ts:422`; toggle offered for every status at `CompetitionDetailScreen.kt:313-353`
+- **What**: Inactive → Reactivate on a locked competition reopens joining (`competitions.ts:232`)
+  and hides picks again.
+- **Fix**: the backend stores and restores the previous status; the client offers the toggle only
+  for OPEN and INACTIVE.
+
+#### M32. `flatMapLatest` without `distinctUntilChanged` re-creates listeners on unrelated changes
+**Status (9 Dec 2026, evening):** new
+- `FirestoreDataSource.kt:53-59` (`competitionsFlow`), `:163-164` (`votesFlow`)
+- **What**: every participant-document change (score, `lastVotedAt`) re-emits the same id list,
+  tearing down and re-attaching N competition listeners while `combine` waits for all N again
+  (the list can flicker, inferred). Every competition-document emission re-subscribes the votes
+  query.
+- **Fix**: `.distinctUntilChanged()` after the id map; in `votesFlow`, map to
+  `(ceremonyYear, event)` first.
+
+#### M33. Create and Join can be submitted twice
+**Status (9 Dec 2026, evening):** new
+- `CreateCompetitionViewModel.kt:64-89`, `CreateCompetitionScreen.kt:86-98, 199-205`,
+  `JoinCompetitionViewModel.kt:38-73`, `JoinCompetitionScreen.kt:88-100, 141-143, 157-163`
+- **What**: no `isCreating` guard, the button stays enabled while busy, and the loading overlay is
+  a `Box` with only a background, so it does not consume taps (inferred). The backend
+  `createCompetition` is not idempotent, so each tap makes another competition. A second Join
+  shows "already a member" over the success screen.
+- **Fix**: return early while busy, disable the button, make the overlay consume input;
+  optionally send a client request id.
+
+#### M34. Vote errors show behind the category sheet, and the sheet shows a stale category
+**Status (9 Dec 2026, evening):** new
+- `CeremonyDetailScreen.kt:54, 63-68, 71-91, 95, 190, 462`
+- **What**: `selectedCategory` holds the `Category` captured at tap time, so a lock or winner that
+  arrives while the sheet is open is not shown and "Submit" stays enabled. The server then
+  rejects the vote, and the error goes to the Scaffold snackbar under the modal sheet's window,
+  so the user sees the spinner stop and nothing else (inferred from the layout).
+- **Fix**: store `selectedCategoryId` and look the category up in `uiState.categories`; show vote
+  errors inside the sheet.
+
+#### M35. A paying user can be sent to the paywall; no cached entitlement or billing recovery
+**Status (9 Dec 2026, evening):** new
+- `BillingRepository.kt:23, 46-48, 60-85, 124-153, 175-181`, `HomeViewModel.kt:28-29, 138-141`
+- **What**: access starts `false` and comes only from `queryPurchasesAsync` after setup;
+  `onBillingServiceDisconnected` never reconnects, setup failures are not retried, and purchases
+  are not re-queried on resume. A paying user is paywalled until the query lands, or
+  indefinitely when Play is unavailable, and "Restore" then says "No previous purchases found".
+  `ITEM_ALREADY_OWNED` is only logged.
+- **Fix**: persist the last known entitlement, reconnect with backoff, call `queryPurchases()`
+  on resume and on `ITEM_ALREADY_OWNED`, and show a PENDING state.
+
+#### M36. Test dependencies are JUnit 4 only, so most of M16 cannot be written yet
+**Status (9 Dec 2026, evening):** new
+- `app/build.gradle.kts:135-142`, `gradle/libs.versions.toml:83-86`
+- **What**: there is no `kotlinx-coroutines-test`, Turbine, Robolectric or mocking library, and no
+  `unitTests.isReturnDefaultValues`. `PushRoute.fromExtras(Bundle)` and `NotificationPromptStore`
+  (SharedPreferences) cannot run against the stub `android.jar`.
+- **Fix**: add `kotlinx-coroutines-test` and Robolectric (or interface fakes); make `PushRoute`
+  parse through a `(String) -> String?` lookup so it is a pure function; then test
+  `PushTokenManager`'s timeout and retire logic and `NotificationPromptStore`.
 
 ### Low
 
@@ -648,7 +951,10 @@ The real Profile screen while signed in was not seen.
   `Color(0xFFFFF3CD)` in `CategoryDetailScreen.kt:483`) bypass the theme and have poor contrast in
   dark mode; move them to `Color.kt`/`ColorScheme` extensions. (The new sheet uses theme colours
   apart from `Color.White` on the trophy disc, `NotificationPermissionSheet.kt`, `PromptHero`.)
-- **L10** — **Status (9 Dec 2026):** still holds. `AWFFirebaseMessagingService.kt:63`: `ic_launcher_foreground` as the notification small
+- **L10** — **Status (9 Dec 2026, evening):** partly fixed. The small icon is now the white
+  monochrome `R.drawable.ic_notification` (`AWFFirebaseMessagingService.kt:60`), also registered
+  as the FCM default. Still open: `serviceScope` (`:25`) is never cancelled (no `onDestroy`).
+  Original text: `AWFFirebaseMessagingService.kt:63`: `ic_launcher_foreground` as the notification small
   icon renders as a grey blob on most launchers; add a monochrome `ic_notification` (and register
   it as `default_notification_icon`, see M19). `serviceScope` is never cancelled in `onDestroy`.
 - **L11** — **Status (9 Dec 2026):** still holds. `ProfileViewModel.kt:74-82`: deprecated `versionCode`; use
@@ -736,9 +1042,173 @@ The real Profile screen while signed in was not seen.
   - The sheet can also land on top of `InviteBottomSheet` (`MainScreen.kt:135-140`) or the
     paywall. That is unlikely within 1.5 s of sign-in, but worth one check.
 
+*Low findings added in the full review of 9 Dec 2026 (evening):*
+
+- **L21** — The paywall ignores the `config/features` flag, and the flag defaults to "paid".
+  `ConfigRepository.kt:13-17`, `HomeViewModel.kt:28, 103-109`. `requiresPayment` starts and
+  falls back to `true`, and the config collectors have no `.catch` (after a sign-out
+  PERMISSION_DENIED the collector ends and the value sticks, inferred). The paywall sells the
+  product whatever the flag says. Fix: have the paywall observe the flag; add `.catch` and retry.
+- **L22** — "Keep Editing" in the discard dialog likely leaves an invisible sheet.
+  `CeremonyDetailScreen.kt:428-457`. On swipe, scrim tap or Back the sheet is already hidden
+  when `onDismissRequest` opens the dialog, and "Keep Editing" never calls `show()`, so an
+  invisible sheet window eats touches (inferred). Fix: `confirmValueChange` that blocks Hidden
+  while there are changes, or `sheetState.show()` on Keep Editing.
+- **L23** — A push route held while the forced update screen is up is lost on rotation or
+  process death. `MainActivity.kt:85, 132-134, 178-181, 216-221`. `pendingPushRoute` is a plain
+  field, not saved in `onSaveInstanceState`, and the launch intent is read only when
+  `savedInstanceState == null`. The same applies to a screen opened from a push (H1). The comment
+  at `:178-181` points here. Fix: save the route (three strings) in the Bundle, or keep it in a
+  root ViewModel's `SavedStateHandle`.
+- **L24** — Push routes and the back stack. `NavGraph.kt:53-80`. Duplicates are checked against
+  the top entry only, so Comp(A) → Leaderboard(A) → a push for A gives
+  `[Home, Comp(A), Leaderboard(A), Comp(A)]`. `CeremoniesTab` pops to `[Home]`, discarding an open
+  Create or Join form (on `develop` that is every ceremony push, M5). Fix: move an existing equal
+  key to the top; do not clear a form; add `PushRoute` tests.
+- **L25** — A relaunch from recents can replay an old notification tap (inferred).
+  `MainActivity.kt:132-134`. After a reboot the task's original intent is delivered again without
+  saved state. Fix: ignore extras when `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` is set.
+- **L26** — Upgraded installs keep FCM's fallback "Miscellaneous" channel from earlier background
+  pushes. `AwardsWithFriendsApp.kt:25-34`. Fix: delete it in `createNotificationChannels()`
+  (channel id inferred: `fcm_fallback_notification_channel`).
+- **L27** — Model keys and fields drift from the backend. `Participant.photoURL` and
+  `User.photoURL` vs the backend's `photoUrl`; `User.fcmToken` vs `fcmTokens[]`; `AuthRepository`
+  writes `photoURL` (`:139, 150`), so participant photos are likely null for Android users
+  (inferred). Unwritten fields: `Participant.odCompetitionId`, `totalVotes`,
+  `Competition.participantIds`, `ceremonyName`, `eventType`. No `@IgnoreExtraProperties`, so
+  every snapshot logs "No setter/field" warnings (inferred). Note for M11: nothing writes
+  `participantIds`, so `whereArrayContains("participantIds", uid)` would return nothing; batch
+  `whereIn(documentId, ≤30)` instead.
+- **L28** — The picks sheet hides errors. `LeaderboardScreen.kt:253-261, 324-352`,
+  `LeaderboardViewModel.kt:92`. A failed load shows "No Picks", failed categories show an empty
+  list, and the competition is re-fetched each time the sheet opens.
+- **L29** — Leaderboard accessibility. The score is read twice (`LeaderboardScreen.kt:479-499`);
+  ranks 4+ are bare numbers (`:530-535`); rows use `Modifier.clickable` on a `Card`
+  (`:443-448`); "No one has joined yet" also shows on a load error (`:101-129`);
+  `collectAsState` instead of `collectAsStateWithLifecycle` (`LeaderboardScreen.kt:41`,
+  `CompetitionDetailScreen.kt:41`, `CategoryDetailScreen.kt:51`); deprecated `Icons.Default.Logout`
+  (`CompetitionDetailScreen.kt:373`).
+- **L30** — The legacy `ceremonies/{id}/categories` and `nominees` reads are denied by the rules
+  (`FirestoreDataSource.kt:127-146`; only `match /ceremonies/{year}` exists). Every
+  backend-created competition has `ceremonyYear`, so the path is dead. Delete it.
+- **L31** — Categories with no `event` appear in every ceremony of that year and inflate the
+  leaderboard's `totalCategories` (`FirestoreDataSource.kt:113-115`; depends on legacy data).
+- **L32** — `Category.winner` ignores tied winners (`Category.kt:38-40` uses only `winnerId`, not
+  `correctNomineeIds`), so a tie shows one winner (`CeremonyDetailScreen.kt:321, 519`, inferred).
+- **L33** — The inactive-competition block lives only on the Home card (`CompetitionCard.kt:32-36`).
+  A push route opens an inactive competition's detail and leaderboard for a non-owner.
+- **L34** — A Ceremonies load error shows as "No ceremonies available yet".
+  `CeremoniesViewModel.kt:61-64` sets `error`, which `CeremoniesScreen.kt` never reads. Messages
+  shown elsewhere from `e.message` are often the generic "Error getting … snapshot" (inferred).
+- **L35** — The Create ceremony picker disagrees with the Ceremonies tab and the spec.
+  `CreateCompetitionViewModel.kt:44-49, 83-84`, `CreateCompetitionScreen.kt:137-145, 167, 185`.
+  Hidden ceremonies are not filtered, the default is the earliest non-completed ceremony (iOS
+  sorts descending), items omit the event name, a null `event` is not guarded, the 50-character
+  name cap is enforced nowhere, and a response without `inviteCode` gives no feedback.
+- **L36** — The invite-code filter accepts characters the server rejects
+  (`JoinCompetitionViewModel.kt:28, 83-85`: any Unicode letter or digit, and 0/O/1/I/L). The
+  server alphabet is `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (`functions/src/config.ts:15`).
+- **L37** — Home's empty state shows "No Competitions Joined / Join Competition" on the All
+  filter when every competition is hidden or inactive (`HomeScreen.kt:168-183, 321-355`).
+- **L38** — Trailer WebView hardening (adds to M6). `TrailerPlayerActivity.kt:92-130`. The
+  default `WebViewClient()` keeps every navigation in-app with JavaScript on; there is no
+  pause/destroy (audio may continue in the background, inferred); fullscreen never calls
+  `onCustomViewHidden` or handles Back. Fix: allow only `youtube.com/embed` in
+  `shouldOverrideUrlLoading`, pause and destroy in `onRelease`, handle Back in fullscreen.
+- **L39** — Nominee row accessibility. `CeremonyDetailScreen.kt:212-215, 739-767, 815-846`. One
+  nominee is two click targets; selection is a contentDescription, not a state; the trailer
+  needs a swipe with no custom action; `CompetitionPromptCard` uses `Card` + `.clickable`.
+- **L40** — Billing housekeeping. `BillingRepository.kt:130-141, 168-170`: an empty
+  `queryPurchasesAsync` overwrites the flag (could race a just-granted purchase, unlikely); a
+  failed acknowledgement is retried only at the next start (within Play's 3-day window); after a
+  purchase the paywall returns to Home instead of the Create or Join the user tapped.
+- **L41** — `ExampleInstrumentedTest` fails on every dev variant: it asserts the package is
+  `com.aamsco.awardswithfriends`, but dev adds `.dev` (`app/build.gradle.kts:66`). Delete it,
+  or assert `startsWith`. `ExampleUnitTest` is a `2 + 2` template.
+- **L42** — `play-services-auth` is unused (`app/build.gradle.kts:120`, `libs.versions.toml:18, 64`);
+  sign-in is Credential Manager only. `credentials` 1.3.0 and `googleid` 1.1.1 are pinned
+  inline outside `[versions]` (`:65-67`).
+- **L43** — `@Serializable` in `Routes.kt:3, 11-49` compiles only through a transitive
+  `kotlinx-serialization-core`; the plugin is not applied, so the annotations are inert. Apply the
+  plugin with H1, or drop them. The serialization rules in `proguard-rules.pro:26-28` serve
+  nothing today.
+- **L44** — Release builds are silently unsigned without `keystore.properties`, and resources are
+  not shrunk (`app/build.gradle.kts:34-55`). The `as String` casts throw an unclear error when a
+  key is missing. Fail the release task when signing is not configured; add
+  `isShrinkResources = true`.
+- **L45** — The email address is sent untrimmed (`EmailSignInScreen.kt:90, 139, 173, 193-195`,
+  `AuthViewModel.kt:45-77`), so a keyboard-added trailing space returns Firebase's raw "badly
+  formatted" error. Trim before validating and sending.
+- **L46** — The auth forms are not scrollable and ignore the keyboard (`EmailSignInScreen.kt:79-84`,
+  `LoginScreen.kt:46-52`; inferred, not run). In landscape or at large font scales the submit
+  button and toggle can sit behind the keyboard. Add `verticalScroll` and `imePadding()`.
+- **L47** — No autofill hints on the credential fields (`EmailSignInScreen.kt:88-184`). Add
+  `ContentType` semantics (needs the Compose BOM bump in M9).
+- **L48** — The base XML theme is light-only (`res/values/themes.xml:4`; `values-night` has only
+  colours), so dark mode likely flashes white before Compose's first frame (inferred). Add a
+  night theme or a DayNight parent with matching `windowBackground`.
+- **L49** — Filled buttons fail WCAG AA contrast: white on `#3B82F6` is about 3.7:1 and white on
+  `#D97706` about 3.2:1 (`Color.kt:7, 15`, `Theme.kt:16-17, 39-40`). Darken the primary (for
+  example `#2563EB`, about 5.2:1) or use dark text.
+- **L50** — `prodDebug` uses production Firebase, is debuggable and contains the exported debug
+  harness (`app/build.gradle.kts:57-63`, `app/src/debug/AndroidManifest.xml:5-8`). Acceptable
+  locally; optionally disable the variant or give debug its own `applicationIdSuffix`.
+- **L51** — `MainActivity` is exported and acts on push-route extras from any caller
+  (`AndroidManifest.xml:20-25`, `MainActivity.kt:133, 223-227`). Any app can deep-link the user
+  to an arbitrary competition or ceremony; rules still gate the data. Fix: a non-exported
+  trampoline activity, or accept extras only with an FCM marker such as `google.message_id`
+  (inferred).
+- **L52** — `TrailerPlayerActivity` uses `@android:style/Theme.Black.NoTitleBar.Fullscreen`
+  (`AndroidManifest.xml:32-36`); at targetSdk 36 the close button (`TrailerPlayerActivity.kt:147-151`)
+  can sit under the status bar or cutout (inferred). Use `enableEdgeToEdge()`, hide the bars with
+  `WindowInsetsControllerCompat`, pad with `safeDrawingPadding()`.
+- **L53** — No crash reporting in release (`app/build.gradle.kts:112-117`); with R8 on, crashes are
+  visible only in Play vitals. Consider Crashlytics before the notification and update-gate
+  changes ship (a product decision).
+- **L54** — `.gitignore` gaps: it ignores `*.aab` but not `*.apk`, `app/*/release/`,
+  `output-metadata.json` or `screenshots/` (`.gitignore:1-15`). `tools:targetApi="31"`
+  (`AndroidManifest.xml:18`) is stale but harmless.
+
+*Additions to existing findings from the same review (not new numbers):*
+- **M2:** `lastCheckDate` is written only after a successful scrape (`AppUpdateRepository.kt:56`),
+  so on dev, or whenever the regex misses, the whole Play page is re-downloaded on every banner
+  composition. `updateAvailable` is memory-only (`:23`), so a cold start within 24 h of a
+  successful check never shows the banner. `catch (e: Exception)` (`:57`) swallows cancellation.
+  `AppUpdateRepository.kt:74` is one more store-URL copy built from `packageName` (M1).
+- **M3:** `myVotesFlow()` is evaluated inside `launch` before `.catch` at
+  `CompetitionViewModel.kt:101` and `CategoryViewModel.kt:91`, so a sign-out race throws uncaught.
+- **M8:** the app keeps no user data worth backing up, so `allowBackup="false"` is the simplest fix.
+- **M10:** worse than described. The `.catch` clears `isLoading`, but `competition == null` still
+  shows the spinner; a push route now opens this screen directly with possibly deleted ids.
+- **M14:** corrections. `categoriesFlowByCeremonyId` has a caller (`CompetitionViewModel.kt:84`);
+  `CeremonyRepository.nomineesFlow` is dead. The category route is wired (`NavGraph.kt:150-172`)
+  but nothing calls `onNavigateToCategory`, so it is still unreachable; the remaining TODO is
+  `NavGraph.kt:200-202`. Also dead: `CompetitionRepository.deleteCompetition` (the backend is
+  admin-only), `allVotesFlow`, `CompetitionViewModel.getVotedCount`/`getVotedNomineeName`,
+  `CategoryViewModel.canVote`/`hasExistingVote`, `CreateCompetitionViewModel.getSelectedCeremony`,
+  `CeremonyDetailUiState.canVote`/`voteSuccess`, `BillingRepository.getCompetitionsProductPrice`
+  and the public `products`, `FirestoreDataSource.updateUser`, `HomeViewModel.getFilteredCompetitions`,
+  and the empty `di/AppModule.kt`.
+- **H8:** `castCeremonyVote` is in `functions/src/voting.ts:162-235`. `CeremonyDetailViewModel`'s
+  `canVote` is computed but never read, so payment is gated only at Create and Join. Nothing ties
+  a purchase to the Firebase account (no `setObfuscatedAccountId`).
+- **H1:** `NavGraph.kt:27, 30` (not `:25, 28`). A screen opened from a push is lost on rotation.
+- **L19:** the channel description at `AwardsWithFriendsApp.kt:31` still says "winners".
+
 ---
 
 ## 3. Recommended next steps (priority order)
+
+*Added 9 Dec (evening), before the existing list:*
+- **Deploy the backend push fixes together (M24, H3, M5).** Ship `fix/users-read-private`
+  with or before `fix/push-notifications`, never the latter alone. Until then every Android
+  sign-out against that backend waits up to 5 s and ceremony taps open only the Ceremonies tab.
+- **Unblock sign-out (H9).** Reset `isSigningOut` in a `finally`, keep a progress state until
+  `signOut()` returns.
+- **Finish the push lifecycle (M20, M21, M22, M23).** Count a blocked channel as Off, retry the
+  token retire after an offline sign-out, clear the tray and the pending route on sign-out, and
+  merge rather than overwrite the user document.
+- **Lock down picks (M30)** in `firestore.rules`.
 
 1. **Fix ViewModel scoping (C1)**: add `lifecycle-viewmodel-navigation3`, pass
    `rememberViewModelStoreNavEntryDecorator()` to `NavDisplay`, remove `initialize()`/`resetState()`
