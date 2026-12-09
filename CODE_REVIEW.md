@@ -424,7 +424,9 @@ composition while the state is `Forced` (so nothing behind the blocker can take 
 input; Activity-scoped ViewModels, see C1, keep running) and `ForceUpdateScreen` clears focus and hides the keyboard on entry. Trade-off: when the
 block lifts the app resumes at its start destination, not the screen it was on. Verified on the
 rebuilt APK: Tab/D-pad/text/Enter under the blocker produce no auth call (Enter presses
-"Update now"). Still untested: signed-in screens (a dialog or bottom sheet already open when the
-forced state arrives lives in its own window and may stay tappable above the blocker; the
-optional dialog being replaced by the blocker was checked signed out and is fine), and the
-`PERMISSION_DENIED` re-attach path, which cannot fire on dev and has no unit test.
+"Update now"). Signed-in run (same day): forced flips on Home, on a ceremony screen and with the Sign Out
+`AlertDialog` open all block fully (the dialog's window goes with the nav graph), and each
+unblock lands on Home still signed in; the admin-UI save and reset both took effect within
+7 s. Still untested: a `ModalBottomSheet` open when the forced state arrives (expected to
+behave like the dialog), and the `PERMISSION_DENIED` re-attach path, which cannot fire on
+dev and has no unit test.
