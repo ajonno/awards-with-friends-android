@@ -1,6 +1,7 @@
 package com.aamsco.awardswithfriends
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -33,15 +34,15 @@ import androidx.lifecycle.lifecycleScope
 import com.aamsco.awardswithfriends.data.repository.AppVersionGateRepository
 import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
 import com.aamsco.awardswithfriends.data.repository.UpdateState
-import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
+import com.aamsco.awardswithfriends.service.PushTokenManager
 import com.aamsco.awardswithfriends.ui.components.AppUpdateGate
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionSheet
 import com.aamsco.awardswithfriends.util.openAppNotificationSettings
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
+import com.aamsco.awardswithfriends.ui.navigation.PushRoute
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
 import com.aamsco.awardswithfriends.util.NotificationPromptPolicy
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +53,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
     lateinit var firebaseAuth: FirebaseAuth
 
     @Inject
-    lateinit var cloudFunctionsDataSource: CloudFunctionsDataSource
+    lateinit var pushTokenManager: PushTokenManager
 
     @Inject
     lateinit var notificationPromptStore: NotificationPromptStore
@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
 
     /** SystemClock.elapsedRealtime() when the last system request was launched (kept across recreation). */
     private var requestStartedAtElapsed = 0L
+
+    /** Route from a tapped notification, held until the nav graph opens it. */
+    private val pendingPushRoute = MutableStateFlow<PushRoute?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -124,6 +127,12 @@ class MainActivity : ComponentActivity() {
         rationaleBeforeRequest = savedInstanceState?.getBoolean(KEY_RATIONALE_BEFORE_REQUEST) ?: false
         requestStartedAtElapsed = savedInstanceState?.getLong(KEY_REQUEST_STARTED_AT) ?: 0L
 
+        // Only on a fresh launch: after a rotation the same intent comes back, and its
+        // notification has already been opened.
+        if (savedInstanceState == null) {
+            pendingPushRoute.value = PushRoute.fromExtras(intent?.extras)
+        }
+
         // Listen to auth state changes
         firebaseAuth.addAuthStateListener(authStateListener)
 
@@ -149,6 +158,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val authenticated by isAuthenticated.collectAsState()
             val showPrompt by showNotificationPrompt.collectAsState()
+            val pushRoute by pendingPushRoute.collectAsState()
             val updateState by appVersionGateRepository.state.collectAsStateWithLifecycle()
             val dismissedMinimum by appVersionGateRepository.dismissedMinimum.collectAsStateWithLifecycle()
 
@@ -165,8 +175,16 @@ class MainActivity : ComponentActivity() {
                         // focus from Tab / D-pad traversal, so typed text and the IME action reach
                         // its text fields (verified: a sign-in could be submitted behind it).
                         // When the block lifts the graph is recreated at its start destination.
+                        // A notification tapped while forced stays in pendingPushRoute and is
+                        // opened by the recreated graph, as long as this Activity instance
+                        // survives: pendingPushRoute is not saved, so a rotation or process death
+                        // while forced drops it (CODE_REVIEW.md L23).
                         authenticated?.takeUnless { isForced }?.let { isAuth ->
-                            AppNavGraph(isAuthenticated = isAuth)
+                            AppNavGraph(
+                                isAuthenticated = isAuth,
+                                pushRoute = pushRoute,
+                                onPushRouteHandled = { pendingPushRoute.value = null }
+                            )
 
                             // Inside the auth `let` on purpose: never composed before auth state is known, and
                             // only for a signed-in user (the login screen never gets the prompt).
@@ -200,6 +218,13 @@ class MainActivity : ComponentActivity() {
         // The system dialog can outlive a rotation; keep the snapshot for its result callback.
         outState.putBoolean(KEY_RATIONALE_BEFORE_REQUEST, rationaleBeforeRequest)
         outState.putLong(KEY_REQUEST_STARTED_AT, requestStartedAtElapsed)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // A notification tapped while the app is already running (launchMode singleTop)
+        PushRoute.fromExtras(intent.extras)?.let { pendingPushRoute.value = it }
     }
 
     override fun onResume() {
@@ -276,12 +301,10 @@ class MainActivity : ComponentActivity() {
     private fun registerFcmToken() {
         activityScope.launch {
             try {
-                // The old Profile switch could turn FCM auto-init off, and that setting persists.
-                // The switch is gone (CODE_REVIEW.md M13), so restore the default here.
-                FirebaseMessaging.getInstance().isAutoInitEnabled = true
-                val token = FirebaseMessaging.getInstance().token.await()
-                cloudFunctionsDataSource.updateFcmToken(token)
-                Log.d(TAG, "FCM token registered: $token")
+                // Also turns FCM auto-init back on: the old Profile switch could persist it as
+                // off, and that switch is gone (CODE_REVIEW.md M13).
+                pushTokenManager.registerCurrentToken()
+                Log.d(TAG, "FCM token registered")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to register FCM token", e)
             }

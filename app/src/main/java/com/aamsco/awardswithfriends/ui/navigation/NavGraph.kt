@@ -19,7 +19,9 @@ import com.aamsco.awardswithfriends.ui.leaderboard.LeaderboardScreen
 
 @Composable
 fun AppNavGraph(
-    isAuthenticated: Boolean
+    isAuthenticated: Boolean,
+    pushRoute: PushRoute? = null,
+    onPushRouteHandled: () -> Unit = {}
 ) {
     val startDestination: Any = if (isAuthenticated) HomeDestination else LoginDestination
     val backStack = remember { mutableStateListOf<Any>(startDestination) }
@@ -40,6 +42,42 @@ fun AppNavGraph(
             backStack.clear()
             backStack.add(LoginDestination)
         }
+    }
+
+    // Open the competition or ceremony from a tapped notification. Declared after the auth
+    // effect so a sign-in has already reset the back stack. A route that arrives while signed
+    // out waits here until sign-in.
+    LaunchedEffect(isAuthenticated, pushRoute) {
+        if (!isAuthenticated || pushRoute == null) return@LaunchedEffect
+
+        val destination: Any? = when (pushRoute) {
+            is PushRoute.Competition -> {
+                currentTab = "competitions_tab"
+                CompetitionDetailDestination(pushRoute.competitionId)
+            }
+            is PushRoute.Ceremony -> {
+                currentTab = "ceremonies_tab"
+                CeremonyDetailDestination(
+                    ceremonyId = pushRoute.ceremonyId,
+                    ceremonyYear = pushRoute.ceremonyYear,
+                    event = pushRoute.event
+                )
+            }
+            PushRoute.CeremoniesTab -> {
+                currentTab = "ceremonies_tab"
+                null
+            }
+        }
+
+        if (destination == null) {
+            // Back to the tab bar
+            while (backStack.size > 1) {
+                backStack.removeLastOrNull()
+            }
+        } else if (backStack.lastOrNull() != destination) {
+            backStack.add(destination)
+        }
+        onPushRouteHandled()
     }
 
     // Consume back press at root to prevent app from closing
