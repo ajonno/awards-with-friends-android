@@ -28,11 +28,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.aamsco.awardswithfriends.data.repository.AppVersionGateRepository
 import com.aamsco.awardswithfriends.data.repository.NotificationPromptStore
-import com.aamsco.awardswithfriends.util.openAppNotificationSettings
+import com.aamsco.awardswithfriends.data.repository.UpdateState
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
+import com.aamsco.awardswithfriends.ui.components.AppUpdateGate
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionSheet
+import com.aamsco.awardswithfriends.util.openAppNotificationSettings
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
 import com.aamsco.awardswithfriends.util.NotificationPromptPolicy
@@ -45,6 +49,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
@@ -60,6 +66,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var notificationPromptStore: NotificationPromptStore
+
+    @Inject
+    lateinit var appVersionGateRepository: AppVersionGateRepository
 
     private val isAuthenticated = MutableStateFlow<Boolean?>(null)
     private val showNotificationPrompt = MutableStateFlow(false)
@@ -118,10 +127,32 @@ class MainActivity : ComponentActivity() {
         // Listen to auth state changes
         firebaseAuth.addAuthStateListener(authStateListener)
 
+        // The notification prompt never shares the screen with the update gate. While the gate is
+        // up, any pending or showing prompt is dropped. When it clears, the prompt is scheduled
+        // again and goes through the normal rules (delay, snooze, dismissal cap).
+        lifecycleScope.launch {
+            var gateWasShowing = false
+            combine(appVersionGateRepository.state, appVersionGateRepository.dismissedMinimum) { _, _ ->
+                isUpdateGateShowing()
+            }.distinctUntilChanged().collect { gateShowing ->
+                if (gateShowing) {
+                    notificationPromptJob?.cancel()
+                    showNotificationPrompt.value = false
+                } else if (gateWasShowing && isAuthenticated.value == true) {
+                    scheduleNotificationPrompt()
+                }
+                gateWasShowing = gateShowing
+            }
+        }
+
         enableEdgeToEdge()
         setContent {
             val authenticated by isAuthenticated.collectAsState()
             val showPrompt by showNotificationPrompt.collectAsState()
+            val updateState by appVersionGateRepository.state.collectAsStateWithLifecycle()
+            val dismissedMinimum by appVersionGateRepository.dismissedMinimum.collectAsStateWithLifecycle()
+
+            val isForced = updateState is UpdateState.Forced
 
             AwardsWithFriendsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -129,8 +160,12 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        // Only render nav graph once auth state is known
-                        authenticated?.let { isAuth ->
+                        // Only render nav graph once auth state is known, and never while a forced
+                        // update is showing: content left composed behind the blocker still takes
+                        // focus from Tab / D-pad traversal, so typed text and the IME action reach
+                        // its text fields (verified: a sign-in could be submitted behind it).
+                        // When the block lifts the graph is recreated at its start destination.
+                        authenticated?.takeUnless { isForced }?.let { isAuth ->
                             AppNavGraph(isAuthenticated = isAuth)
 
                             // Inside the auth `let` on purpose: never composed before auth state is known, and
@@ -147,6 +182,14 @@ class MainActivity : ComponentActivity() {
                     if (BuildConfig.IS_DEV_ENV) {
                         DevEnvironmentBanner()
                     }
+
+                    // Last child so it draws above navigation, auth and the dev banner.
+                    // Forced => full-screen blocker; Optional => once-per-launch dialog.
+                    AppUpdateGate(
+                        state = updateState,
+                        dismissedMinimum = dismissedMinimum,
+                        onDismissOptional = appVersionGateRepository::dismissOptional
+                    )
                 }
             }
         }
@@ -184,7 +227,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** True while the forced-update blocker, or an optional-update dialog not yet dismissed, is on screen. */
+    private fun isUpdateGateShowing(): Boolean = when (val state = appVersionGateRepository.state.value) {
+        is UpdateState.Forced -> true
+        is UpdateState.Optional -> appVersionGateRepository.dismissedMinimum.value != state.minimum
+        UpdateState.UpToDate -> false
+    }
+
     private fun shouldShowNotificationPrompt(): Boolean {
+        if (isUpdateGateShowing()) return false
         val sdkInt = Build.VERSION.SDK_INT
         val requiresRuntimePermission = sdkInt >= Build.VERSION_CODES.TIRAMISU
         val granted = !requiresRuntimePermission ||

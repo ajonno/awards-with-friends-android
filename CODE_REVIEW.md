@@ -1,7 +1,7 @@
 # Awards With Friends (Android) — Code Review
 
 Reviewed: re-reviewed on 9 Dec 2026 on branch `feature/notification-prompt` (`develop` at
-`ffda97f` plus the uncommitted notification-prompt changes: `MainActivity.kt`,
+`ffda97f` plus the then-uncommitted notification-prompt changes: `MainActivity.kt`,
 `NotificationPermissionSheet.kt` replacing the deleted `NotificationPermissionOverlay.kt`,
 `util/NotificationPromptPolicy.kt`, `data/repository/NotificationPromptStore.kt`,
 `app/src/debug/**` and `NotificationPromptPolicyTest.kt`). This review is carried forward from
@@ -11,9 +11,9 @@ those findings were re-verified at each cited line. The new and changed notifica
 manifests (main and debug), `app/build.gradle.kts`, `gradle/libs.versions.toml`, ProGuard rules
 and the backup rule files were read in full. Backend claims were cross-checked against
 `~/src-react/awardswithfriends` (`functions/src`, `firestore.rules`, branch `develop`).
-The force-update gate (`AppVersionGateRepository`, `AppUpdateGate`, `AppVersionComparator` and
-their tests) is **not on this branch**, so findings that cite it are marked as such and were not
-re-checked. No Gradle build or test run was done by the reviewer.
+At the time of that first pass the force-update gate (`AppVersionGateRepository`,
+`AppUpdateGate`, `AppVersionComparator` and their tests) was not on this branch; it arrived with
+the merge of `develop` described below. No Gradle build or test run was done by the reviewer.
 
 **Update, 9 Dec 2026 (later the same day).** After the first pass, fixes were made for M17,
 L17, part of M18 and part of L18, and the sheet's layout and benefit order were changed. The
@@ -34,7 +34,30 @@ in M17 and L18. New and changed files, re-read for this update:
 The developer reported 45 policy tests passing and an emulator check of every row state; the
 reviewer did not repeat them.
 
-Line numbers refer to the files as they are on this branch, as of the second update.
+**Merge update, 9 Dec 2026 (afternoon).** `develop` (`e3bc050`, the force-update branch
+fast-forwarded and pushed) was merged into this branch. The two reviews were combined into this
+one file. Both started from the same 8 Dec review and use the same numbering (C1–L16), so the
+findings were combined one for one. `develop`'s only later addition, the signed-in force-update
+test record, is folded into the force-update note below.
+
+Findings that this branch's earlier text marked "not on this branch" (M1, M2, M16 and the
+force-update note) are updated. L20, which was written for this merge, is now mostly fixed:
+- `MainActivity.kt` keeps both behaviours. The nav graph and the notification sheet stay out of
+  the composition while the state is `Forced` (`MainActivity.kt:163-180`).
+- The prompt no longer shares the screen with the update gate (`isUpdateGateShowing`,
+  `MainActivity.kt:130-146, 230-239`). While the forced blocker or an undismissed optional
+  dialog is up, a pending or showing prompt is dropped. When the gate clears, the prompt is
+  scheduled again and goes through the normal rules (1.5 s delay, snooze, dismissal cap).
+
+`develop`'s own review text describes code that this branch has since replaced. This file
+keeps this branch's statuses for those findings:
+- M4: the notification overlay is now a bottom sheet.
+- M13: the Profile switch is now the notifications row.
+- H2: the auth-listener leak is fixed; the recreation half stays open.
+No finding about the force-update gate itself was made stale by the notification work.
+
+Line numbers refer to the files as they are on this branch after the merge. `MainActivity.kt`
+citations were refreshed; the merge did not change other notification files.
 
 ---
 
@@ -149,34 +172,34 @@ ships, because the prompt makes them more visible.
 
 #### H2. `MainActivity` leaks: auth listener and coroutine scope are never released, FCM registration repeats on every recreation
 **Status (9 Dec 2026):** partly fixed — the auth listener is now a field and is removed in
-`onDestroy` (`MainActivity.kt:88-101, 112, 164-168`), and the delayed prompt now runs in
-`lifecycleScope` and is cancelled on destroy (`MainActivity.kt:170-177`). Still open:
+`onDestroy` (`MainActivity.kt:103-116, 128, 215-219`), and the delayed prompt now runs in
+`lifecycleScope` and is cancelled on destroy (`MainActivity.kt:222-228`). Still open:
 `activityScope` is never cancelled, and FCM registration plus prompt scheduling still run again
 on every recreation (details below).
-- `MainActivity.kt:62-65, 88-101, 170-177, 216-226`
+- `MainActivity.kt:73-76, 103-116, 222-228, 276-289`
 - **What (original)**: `firebaseAuth.addAuthStateListener { ... }` was added in `onCreate` and never
   removed; `activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)` is never cancelled.
   Each recreation added another listener that captured the dead Activity, and because
   `isAuthenticated` is a fresh `MutableStateFlow(null)` per Activity, `wasAuthenticated != true`
   was true again, so `registerFcmToken()` and the 1.5 s notification overlay fired on every rotation.
 - **What remains on this branch**:
-  - `activityScope` (`MainActivity.kt:64`) is still never cancelled. `registerFcmToken()`
-    (`:216-226`) captures the Activity through `cloudFunctionsDataSource` until the callable
+  - `activityScope` (`MainActivity.kt:75`) is still never cancelled. `registerFcmToken()`
+    (`:276-289`) captures the Activity through `cloudFunctionsDataSource` until the callable
     returns. The leak is short-lived, but it is unowned work.
-  - `isAuthenticated` and `showNotificationPrompt` (`:62-63`) are still per-instance fields.
+  - `isAuthenticated` and `showNotificationPrompt` (`:73-74`) are still per-instance fields.
     Firebase calls a newly added listener once with the current user. So after a rotation,
     dark-mode toggle, locale change or window resize, the new instance sees
     `wasAuthenticated == null` and calls `registerFcmToken()` and `scheduleNotificationPrompt()`
-    again (`:93-95`). In practice:
+    again (`:108-111`). In practice:
     - Every configuration change makes one `updateFcmToken` callable.
     - If the sheet is open when the device rotates, it disappears (no dismissal is recorded,
       which is correct) and comes back 1.5 s later. The KDoc "Shown once per launch/sign-in"
-      (`:170`) is really "once per Activity instance".
+      (`:221`) is really "once per Activity instance".
     - (Inferred from reading the code, not reproduced on a device.) A recreation while the
       system permission dialog is up on a repeat request
       (rationale = true) re-shows the sheet behind the system dialog until the result
       callback hides it. (The request's `rationaleBeforeRequest` snapshot itself does survive
-      recreation; it is saved in `onSaveInstanceState`, `:109, 148-152`.)
+      recreation; it is saved in `onSaveInstanceState`, `:124-125, 198-203`.)
   - `AuthRepository.authStateFlow` (`AuthRepository.kt:38-44`) is still unused.
 - **Fix**: move FCM registration and the "signed in this process" edge detection into a
   `@Singleton` that collects `authStateFlow` in an application scope, or into a root ViewModel.
@@ -185,7 +208,7 @@ on every recreation (details below).
 
 #### H3. FCM token is never removed on sign-out: notifications for a signed-out account keep arriving
 **Status (9 Dec 2026):** still holds (backend still has no `removeFcmToken` / `arrayRemove`)
-- `AuthRepository.kt:108-110`, `MainActivity.kt:216-226`, backend `functions/src/users.ts:72-91`
+- `AuthRepository.kt:108-110`, `MainActivity.kt:276-289`, backend `functions/src/users.ts:72-91`
   (`fcmTokens: arrayUnion(token)`).
 - **What**: on sign-in the device token is added to `users/{uid}.fcmTokens` and is never
   removed. `signOut()` only calls `auth.signOut()`. The device keeps receiving competition
@@ -253,26 +276,25 @@ or `ceremonyVotes.ts`)
 ### Medium
 
 #### M1. Hard-coded Play Store URL duplicated and share copy inconsistent
-**Status (9 Dec 2026):** still holds for the duplicated URLs and share copy listed below. The
-`AppVersionGateRepository.FALLBACK_STORE_URL` part is not on this branch; that code lives on
-`feature/force-update` and was not re-checked here.
+**Status (9 Dec 2026, after the merge):** still holds. The duplicated URLs and share copy
+listed below are unchanged, and the merge adds one more copy of the store URL,
+`AppVersionGateRepository.FALLBACK_STORE_URL` (`AppVersionGateRepository.kt:104`).
 - `CompetitionDetailScreen.kt:86, 250`, `CreateCompetitionScreen.kt:220`, `InviteBottomSheet.kt:33`,
-  `AppUpdateBanner.kt:69`, and on `feature/force-update` also `AppVersionGateRepository.FALLBACK_STORE_URL`.
+  `AppUpdateBanner.kt:69`, `AppVersionGateRepository.kt:104` (`FALLBACK_STORE_URL`).
 - **What**: four different invite messages, two with a store link and two without; the URL
   string appears in several places. `AppUpdateBanner` builds the URL from `context.packageName`,
   which for the `dev` flavour is `com.aamsco.awardswithfriends.dev` and does not exist on Play.
 - **Fix**: one `ShareMessages`/`StoreLinks` object (or string resources with placeholders)
-  used everywhere; reuse `AppVersionGateRepository.FALLBACK_STORE_URL` once that branch merges.
+  used everywhere; reuse `AppVersionGateRepository.FALLBACK_STORE_URL`.
 
 #### M2. `AppUpdateRepository` scrapes the Play Store HTML and overlaps with the new Firestore-driven gate
-**Status (9 Dec 2026):** still holds for the scraper (`AppUpdateRepository.kt:72-81`). The
-overlap with the `config/appVersions` gate is not on this branch; that code lives on
-`feature/force-update` and was not re-checked here.
+**Status (9 Dec 2026, after the merge):** still holds. The scraper is unchanged
+(`AppUpdateRepository.kt:72-81`), and with the gate now merged the overlap is real: a user can
+see the scraper's banner and the `config/appVersions` optional dialog for different versions.
 - `AppUpdateRepository.kt:72-81`, `AppUpdateBanner.kt:31-33`, `HomeScreen.kt:130`, `CeremoniesScreen.kt:75`
 - **What**: the "New app update available" banner fetches the Play listing page with a regex
   (`\[\[\["(\d+\.\d+\.\d+)"\]\]`) over `URL.readText()` with no timeout. This breaks whenever
-  Google changes the page, always fails on the dev flavour, and (once `feature/force-update`
-  merges) duplicates the admin-driven `config/appVersions` mechanism. The repository is also
+  Google changes the page, always fails on the dev flavour, and duplicates the admin-driven `config/appVersions` mechanism. The repository is also
   exposed directly to Compose through a public `val appUpdateRepository` on two ViewModels
   (`HomeViewModel.kt:38`, `CeremoniesViewModel.kt:29`).
 - **Fix**: replace with either the Play In-App Updates API (`AppUpdateManager`, flexible
@@ -291,14 +313,14 @@ overlap with the `config/appVersions` gate is not on this branch; that code live
   `emptyFlow()`/`false` when signed out.
 
 #### M4. Notification permission overlay nags on every resume and lets touches through its scrim
-**Status (9 Dec 2026):** fixed in feature/notification-prompt (uncommitted working tree).
+**Status (9 Dec 2026):** fixed in feature/notification-prompt.
 `NotificationPermissionOverlay.kt` is deleted. It is replaced by a `ModalBottomSheet`
-(`NotificationPermissionSheet.kt:69-109`), which is modal: it has its own window, and the scrim
+(`NotificationPermissionSheet.kt:73-118`), which is modal: it has its own window, and the scrim
 dismisses the sheet rather than passing touches through. "Not now" and dismissals by swipe,
-scrim or back are all recorded through `onDismissRequest` (`:91-96`) and persisted
-(`NotificationPromptStore.kt:44-49`). They snooze the prompt for 7 days and stop it after 3
-(`NotificationPromptPolicy.kt:107-113`). `onResume` now only hides the prompt and never shows
-it (`MainActivity.kt:154-162`). Issues found in the replacement are tracked as M17 (fixed), M18 (fixed),
+scrim or back are all recorded through `onDismissRequest` (`:100-105`) and persisted
+(`NotificationPromptStore.kt:40-50`). They snooze the prompt for 7 days and stop it after 3
+(`NotificationPromptPolicy.kt:174-180`). `onResume` now only hides the prompt and never shows
+it (`MainActivity.kt:205-213`). Issues found in the replacement are tracked as M17 (fixed), M18 (fixed),
 L17 (fixed), L18 and L20.
 - `MainActivity.kt:123-129`, `NotificationPermissionOverlay.kt:25-30` (as of the 8 Dec review)
 - **What**: `onResume` re-showed the overlay whenever permission was not granted, so "Not Now"
@@ -337,8 +359,8 @@ L17 (fixed), L18 and L20.
   HTML-escape on insertion, and call `webView.destroy()` in `AndroidView(onRelease = ...)`.
 
 #### M7. Sensitive values and chatty debug logs ship in release builds
-**Status (9 Dec 2026):** still holds (the FCM-token log moved to `MainActivity.kt:221`)
-- `MainActivity.kt:221` (logs the FCM token), `BillingRepository.kt` (purchase/product details),
+**Status (9 Dec 2026):** still holds (the FCM-token log moved to `MainActivity.kt:284`)
+- `MainActivity.kt:284` (logs the FCM token), `BillingRepository.kt` (purchase/product details),
   `CeremoniesViewModel.kt:68-71, 81-83, 99` (per-ceremony dumps on every emission),
   `proguard-rules.pro` (no log stripping).
 - **Fix**: guard with `BuildConfig.DEBUG` or add
@@ -414,7 +436,7 @@ still backed up (see L18).
 M18 instead, whose state comes from `areNotificationsEnabled()` and the permission
 (`NotificationSettingsRow.kt:201-219`). Because the old switch could persist
 `isAutoInitEnabled = false`, `registerFcmToken()` now sets it back to `true` before fetching
-the token (`MainActivity.kt:225-237`). Turning notifications off is now done in system
+the token (`MainActivity.kt:276-289`). Turning notifications off is now done in system
 Settings, which stops delivery. Removing the token on sign-out is still open (H3).
 - `ProfileViewModel.kt:32-39, 84-87`, `ProfileScreen.kt:166-188`
 - **What**: `FirebaseMessaging.isAutoInitEnabled` controls whether a token is auto-generated; it
@@ -451,19 +473,28 @@ Settings, which stops delivery. Removing the token on sign-out is still open (H3
 
 #### M16. Test coverage
 **Status (9 Dec 2026):** partly fixed. `app/src/test/.../util/NotificationPromptPolicyTest.kt`
-adds 24 JVM tests over the pure `NotificationPromptPolicy`. They cover the SDK gate,
-signed-out, granted, the permanent-denial truth table, snooze boundaries, a backwards clock and
-the dismissal cap. They also cover four `classifyDenial` cases (`:212-243`) and a regression
-test that backing out of the system dialog only snoozes (`:95`). The developer reported all 24
-passing (`testDevDebugUnitTest`, 9 Dec 13:28); the reviewer did not run them. Still missing:
+adds 45 JVM tests over the pure `NotificationPromptPolicy`. They cover:
+- the SDK gate, signed-out and granted cases;
+- the permanent-denial truth table;
+- snooze boundaries, a backwards clock and the dismissal cap;
+- the `classifyDenial` cases (`:211-243`) and a regression test that backing out of the system
+  dialog only snoozes (`:94`);
+- silent denials and the Profile row mapping (second update).
+
+The developer reported them passing; the reviewer did not run them. Still missing:
 - ViewModel, repository and Compose tests.
 - Tests of the remaining Activity wiring: the snapshot before launch and the callback's
-  `when`, `MainActivity.kt:70-86, 201-209`. M17's classification logic itself is now in the
+  `when`, `MainActivity.kt:84-101, 260-269`. M17's classification logic itself is now in the
   tested policy.
 - Tests of `NotificationPromptStore`.
 - Tests of the H2 recreation behaviour.
+- Tests of the update-gate hold on the prompt added in the merge (`isUpdateGateShowing` and
+  the gate observer, `MainActivity.kt:130-146, 230-239`). They are Activity code, so they need
+  a Robolectric or instrumented test, or extraction into a testable class.
 
-The force-update tests exist only on `feature/force-update`.
+Since the merge, `AppVersionComparatorTest` (11) and `AppVersionGateRepositoryTest` (11) are
+also on this branch. The developer reported all 68 unit tests passing after the merge
+(`testDevDebugUnitTest`, 9 Dec); the reviewer did not run them.
 - `app/src/test` had only the template test before the force-update and notification-prompt
   branches; there are no ViewModel, repository or Compose tests. Given the listener/scoping bugs
   above, start with `HomeViewModel`/`CompetitionViewModel` tests using fake repositories and
@@ -473,18 +504,18 @@ The force-update tests exist only on `feature/force-update`.
 **Status (9 Dec 2026):** fixed in feature/notification-prompt (found and fixed on this branch).
 The fix records the outcome of the request instead of the attempt:
 - **Store.** `NotificationPromptStore` now persists `permanentlyDenied` (`wasPermanentlyDenied`
-  / `markPermanentlyDenied()`, `NotificationPromptStore.kt:36-38, 51-56`) instead of
+  / `markPermanentlyDenied()`, `NotificationPromptStore.kt:37-38, 52-56`) instead of
   "has requested".
 - **Snapshot.** `MainActivity` reads `shouldShowRequestPermissionRationale` just before
-  launching (`rationaleBeforeRequest`, `MainActivity.kt:67-68, 201-209`). It keeps that value
-  across recreation (`:109, 148-152`).
-- **Classification.** In the result callback, `MainActivity.kt:70-86` classifies a denial with
-  `NotificationPromptPolicy.classifyDenial(before, after)` (`NotificationPromptPolicy.kt:57-85`):
+  launching (`rationaleBeforeRequest`, `MainActivity.kt:78-79, 260-269`). It keeps that value
+  across recreation (`:124-125, 198-203`).
+- **Classification.** In the result callback, `MainActivity.kt:84-101` classifies a denial with
+  `NotificationPromptPolicy.classifyDenial(before, after)` (`NotificationPromptPolicy.kt:70-104`):
   - false → true is `FIRST_DENIAL`, which snoozes.
   - true → false is `PERMANENTLY_DENIED`, which sets the flag.
   - false → false and true → true are `DISMISSED`, which snoozes.
 - **Rule 4.** It is now `wasPermanentlyDenied && !granted && !rationale`
-  (`NotificationPromptPolicy.kt:51-55, 98-105`).
+  (`NotificationPromptPolicy.kt:59-68, 165-172`).
 - **Tests and device check.** Covered by the `classifyDenial` tests and a back-out regression
   test (see M16). The developer also checked it on an API 36.1 emulator through the debug
   harness: the first denial gave rationale = true, the second gave rationale = false, and a
@@ -500,15 +531,15 @@ up to `MAX_DISMISSALS` (3) times.
 Now a false → false denial that returns within `SILENT_DENIAL_MAX_MILLIS` (500 ms) of the
 launch counts as a silent denial (`NotificationPromptPolicy.isSilentDenial`,
 `NotificationPromptPolicy.kt:32-41, 94-120`). It is recorded as `PERMANENTLY_DENIED` and the
-app's notification settings open. Both the sheet (`MainActivity.kt:75-92`) and the Profile
+app's notification settings open. Both the sheet (`MainActivity.kt:84-101`) and the Profile
 row (`NotificationSettingsRow.kt:93-108`) do this.
 
 The developer simulated the case on an API 36 emulator (`pm set-permission-flags ... user-set
 user-fixed`). The framework answered about 35 ms after the launch ("No requestable permission
 in the request"), the flag was stored and the settings page opened. A real back-out needs the
 dialog's enter animation plus a human reaction, so it cannot fall under 500 ms in practice.
-- `MainActivity.kt:67-86, 201-209`, `NotificationPromptPolicy.kt:10-19, 51-55, 57-85, 98-105`,
-  `NotificationPromptStore.kt:36-56`
+- `MainActivity.kt:78-101, 260-269`, `NotificationPromptPolicy.kt:10-22, 59-68, 70-120, 165-172`,
+  `NotificationPromptStore.kt:37-71`
 - **What (as found)**: `onTurnOnNotifications()` persisted `hasRequestedPermission = true`
   before launching the request, and the policy treated "requested before + not granted +
   `shouldShowRequestPermissionRationale == false`" as permanently denied. On Android 11+ the
@@ -572,7 +603,7 @@ The real Profile screen while signed in was not seen.
 
 #### M19. Background pushes bypass the app's notification channel
 **Status (9 Dec 2026):** new (predates this branch; first found in this review)
-- `AwardsWithFriendsApp.kt:16-25`, `AWFFirebaseMessagingService.kt:45-76`, `AndroidManifest.xml`
+- `AwardsWithFriendsApp.kt:25-34`, `AWFFirebaseMessagingService.kt:45-76`, `AndroidManifest.xml`
   (no `<meta-data>`), backend `functions/src/notifications.ts:55-59`
 - **What**: the backend sends `notification` + `data` messages through
   `sendEachForMulticast({tokens, notification, data})`, with no `android.notification.channelId`.
@@ -638,7 +669,7 @@ The real Profile screen while signed in was not seen.
   restrictions enabled in Google Cloud.
 - **L17** — **Status (9 Dec 2026):** fixed in feature/notification-prompt (found and fixed on
   this branch). `finish()` now runs the action after `sheetState.hide()` in one launch
-  (`NotificationPermissionSheet.kt:79-98`). If the hide is cancelled because the sheet left
+  (`NotificationPermissionSheet.kt:79-97`). If the hide is cancelled because the sheet left
   composition (the coroutine itself is cancelled), it rethrows and the action does not run; if
   only the hide animation was interrupted by the user grabbing the sheet, the action still runs,
   so the sheet cannot be left with dead buttons (checked on the emulator with
@@ -650,7 +681,7 @@ The real Profile screen while signed in was not seen.
   fixed: `notification_prompt.xml` is excluded from full backup
   (`res/xml/backup_rules.xml:6-10`), and from cloud backup and device transfer
   (`res/xml/data_extraction_rules.xml:7-13`). The other points stand.
-  `NotificationPromptStore.kt:9-22`: prompt state is per device and is kept in a plain
+  `NotificationPromptStore.kt:10-38`: prompt state is per device and is kept in a plain
   `notification_prompt` SharedPreferences file:
   - *Backup (fixed).* A restored `permanentlyDenied` flag or `dismissCount = 3` would have
     suppressed the prompt on a new device or reinstall that never asked.
@@ -668,24 +699,28 @@ The real Profile screen while signed in was not seen.
     file on the main thread, which is a StrictMode disk read. Minor.
 - **L19** — **New (9 Dec 2026).** Notification copy outside the sheet still promises pushes the
   backend does not send. The channel description reads "Notifications about competition
-  activity, winners, and voting" (`AwardsWithFriendsApp.kt:22`), and CLAUDE.md lists
+  activity, winners, and voting" (`AwardsWithFriendsApp.kt:31`), and CLAUDE.md lists
   "Winner Announced". Only `new_ceremony`, `voting_locked` and `player_joined` exist
   (`functions/src/admin.ts:3204, 3346`, `competitions.ts:480`). Align the channel description
   with the sheet. The sheet's strings are hard-coded English like the rest of the app; moving
   them to `strings.xml` would be the place to start localisation.
-- **L20** — **New (9 Dec 2026).** Prompt scheduling is not coordinated with the lifecycle or
-  with other overlays, and this matters once `feature/force-update` merges:
-  - `scheduleNotificationPrompt()` (`MainActivity.kt:170-177`) uses a plain
+- **L20** — **Status (9 Dec 2026, after the merge):** mostly fixed. The merge kept the sheet
+  inside `authenticated?.takeUnless { isForced }?.let { ... }`. The prompt is now also held back
+  while the update gate is up (forced, or optional and not yet dismissed) and re-scheduled through
+  the normal rules once it clears (`MainActivity.kt:130-146, 230-239`). The developer checked the
+  forced state on an API 36 emulator, signed out: the blocker appeared within 10 s of the dev
+  config write, no sheet window existed, and resetting the config brought back the login screen
+  with no prompt. The signed-in case (blocker arriving while the sheet is up or pending) was
+  not seen on a device. Still open: the first and last points below. As found:
+  - `scheduleNotificationPrompt()` (`MainActivity.kt:222-228`) uses a plain
     `lifecycleScope.launch` + `delay(1_500)`. It still fires while the Activity is stopped, so
     the sheet is waiting when the user returns. That is acceptable, but
     `withResumed {}` / `repeatOnLifecycle` would make it deliberate.
-  - The two branches both rewrite the same `setContent` block in `MainActivity.kt`, so they will
-    conflict textually. When resolving, keep the sheet inside
-    `authenticated?.takeUnless { isForced }?.let { ... }` so a forced update removes it.
-  - The optional-update `AlertDialog` (`AppUpdateGate.OptionalUpdateDialog` on that branch) and
-    this `ModalBottomSheet` are separate windows. Whichever opens last sits on top, so a user
-    can get the update dialog and the notification sheet stacked. Gate the 1.5 s check on
-    `updateState is UpToDate` (or delay it until the optional dialog is dismissed).
+  - *(Fixed in the merge.)* The two branches both rewrote the same `setContent` block in
+    `MainActivity.kt`. The sheet is kept inside `authenticated?.takeUnless { isForced }?.let { ... }`.
+  - *(Fixed in the merge.)* The optional-update `AlertDialog` (`AppUpdateGate.OptionalUpdateDialog`)
+    and this `ModalBottomSheet` are separate windows and could stack. The prompt now waits until
+    the optional dialog is dismissed.
   - The sheet can also land on top of `InviteBottomSheet` (`MainScreen.kt:135-140`) or the
     paywall. That is unlikely within 1.5 s of sign-in, but worth one check.
 
@@ -715,13 +750,12 @@ The real Profile screen while signed in was not seen.
    strip logs, trim keep rules, exclude auth prefs from backup.
 8. **Dependencies (M9)**: new Compose BOM, non-KTX Firebase artifacts, Coil 3, Kotlin/Hilt bumps,
    `compilerOptions`, Gradle caching.
-9. **Consolidate update prompts (M2, M1) when `feature/force-update` merges**: retire the Play
-   Store scraper in favour of the `config/appVersions` gate (optionally with a `latestVersion`
-   field), centralise store links and share copy, and resolve the `MainActivity` merge as
-   described in L20.
+9. **Consolidate update prompts (M2, M1)**: the gate is now merged, so retire the Play Store
+   scraper in favour of the `config/appVersions` gate (optionally with a `latestVersion` field)
+   and centralise store links and share copy. The `MainActivity` merge described in L20 is done.
 10. **Delete dead code (M14, M15)** and add the first ViewModel/repository tests (M16).
 
-### Note on the force-update gate (feature/force-update, not on this branch)
+### Note on the force-update gate (merged from develop)
 
 The gate (`AppVersionGateRepository`, `AppUpdateGate`) builds and its unit tests pass, but the
 end-to-end check against production could not complete: production Firestore rules still
@@ -749,10 +783,13 @@ composition while the state is `Forced` (so nothing behind the blocker can take 
 input; Activity-scoped ViewModels, see C1, keep running) and `ForceUpdateScreen` clears focus and hides the keyboard on entry. Trade-off: when the
 block lifts the app resumes at its start destination, not the screen it was on. Verified on the
 rebuilt APK: Tab/D-pad/text/Enter under the blocker produce no auth call (Enter presses
-"Update now"). Still untested: signed-in screens (a dialog or bottom sheet already open when the
-forced state arrives lives in its own window and may stay tappable above the blocker; the
-optional dialog being replaced by the blocker was checked signed out and is fine), and the
-`PERMISSION_DENIED` re-attach path, which cannot fire on dev and has no unit test.
+"Update now"). Signed-in run (same day): forced flips on Home, on a ceremony screen and with
+the Sign Out `AlertDialog` open all block fully (the dialog's window goes with the nav graph),
+and each unblock lands on Home still signed in; the admin-UI save and reset both took effect
+within 7 s. Still untested: a `ModalBottomSheet` open when the forced state arrives (expected
+to behave like the dialog, since the notification sheet and `InviteBottomSheet` are composed
+inside the nav-graph block), and the `PERMISSION_DENIED` re-attach path, which cannot fire on
+dev and has no unit test.
 
 ### Note on the notification prompt redesign (this branch)
 
@@ -768,11 +805,12 @@ The full-screen `NotificationPermissionOverlay` is replaced by a Material 3
 - **Dismissals.** Every dismissal path (the two buttons, swipe, scrim and Back) calls exactly
   one callback, once.
 - **Order.** The benefit rows read Friends joining, New award shows, Voting closed
-  (`NotificationPermissionSheet.kt:170-183`), at the user's request.
-- **Footnote.** It reads "You can change this anytime in your phone's Settings." (`:234`).
+  (`NotificationPermissionSheet.kt:170-196`), at the user's request.
+- **Footnote.** It reads "You can change this anytime in Profile." (`:243`), which is true now
+  that the Profile row works (M18).
 - **Layout.** The content reflows at large font scales. Only the hero, text and benefits
-  scroll (`:131-134`), and the two actions stay pinned and visible (`:191-229`). The sheet has
-  `Modifier.statusBarsPadding()` (`:100`), because with edge-to-edge at 2x font the drag handle
+  scroll (`:140-197`), and the two actions stay pinned and visible (`:200-238`). The sheet has
+  `Modifier.statusBarsPadding()` (`:109`), because with edge-to-edge at 2x font the drag handle
   otherwise sat under the status bar.
 
 **When it shows.** The decision is a pure function, `util/NotificationPromptPolicy.kt`. Rules
