@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aamsco.awardswithfriends.data.repository.AppVersionGateRepository
+import com.aamsco.awardswithfriends.data.repository.UpdateState
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
 import com.aamsco.awardswithfriends.ui.components.AppUpdateGate
 import com.aamsco.awardswithfriends.ui.components.NotificationPermissionOverlay
@@ -97,14 +98,20 @@ class MainActivity : ComponentActivity() {
             val updateState by appVersionGateRepository.state.collectAsStateWithLifecycle()
             val dismissedMinimum by appVersionGateRepository.dismissedMinimum.collectAsStateWithLifecycle()
 
+            val isForced = updateState is UpdateState.Forced
+
             AwardsWithFriendsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        // Only render nav graph once auth state is known
-                        authenticated?.let { isAuth ->
+                        // Only render nav graph once auth state is known, and never while a forced
+                        // update is showing: content left composed behind the blocker still takes
+                        // focus from Tab / D-pad traversal, so typed text and the IME action reach
+                        // its text fields (verified: a sign-in could be submitted behind it).
+                        // When the block lifts the graph is recreated at its start destination.
+                        authenticated?.takeUnless { isForced }?.let { isAuth ->
                             AppNavGraph(isAuthenticated = isAuth)
 
                             if (showOverlay) {

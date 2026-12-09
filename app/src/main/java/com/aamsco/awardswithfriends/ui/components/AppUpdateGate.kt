@@ -28,9 +28,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -88,6 +91,16 @@ fun ForceUpdateScreen(
     onUpdate: () -> Unit
 ) {
     BackHandler(enabled = true) { /* swallow: the only way forward is to update */ }
+
+    // A text field behind this screen keeps its focus and keyboard when the forced state
+    // arrives live: typing still reaches it and the IME's Done action can submit the form
+    // (e.g. sign in from the email screen). Take focus away and hide the keyboard on entry.
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
