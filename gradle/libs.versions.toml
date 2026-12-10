@@ -17,7 +17,7 @@ hiltNavigationCompose = "1.2.0"
 firebaseBom = "33.10.0"
 playServicesAuth = "21.4.0"
 coil = "2.7.0"
-billing = "7.1.1"
+billing = "8.3.0"
 coroutines = "1.10.1"
 splashscreen = "1.0.1"
 
@@ -71,7 +71,8 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 
 
 # Billing
-billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billing" }
+# The plain artifact: the app uses only the callback APIs, and billing-ktx 8.3 depends on kotlin-stdlib 2.2, which Kotlin 2.0 cannot compile against.
+play-billing = { group = "com.android.billingclient", name = "billing", version.ref = "billing" }
 
 # Coroutines
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }

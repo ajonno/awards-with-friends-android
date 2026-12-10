@@ -126,7 +126,7 @@ dependencies {
     implementation(libs.coil.compose)
 
     // Billing
-    implementation(libs.billing.ktx)
+    implementation(libs.play.billing)
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)

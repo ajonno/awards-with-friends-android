@@ -97,10 +97,15 @@ class BillingRepository @Inject constructor(
             .setProductList(productList)
             .build()
 
-        billingClient.queryProductDetailsAsync(params) { billingResult, productDetailsList ->
+        billingClient.queryProductDetailsAsync(params) { billingResult, queryResult ->
+            // Billing 8 returns the products it found and, separately, the ones it could not fetch.
+            val productDetailsList = queryResult.productDetailsList
             Log.d(TAG, "Products query result: responseCode=${billingResult.responseCode}, products=${productDetailsList.size}")
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                 _products.value = productDetailsList
+                queryResult.unfetchedProductList.forEach { unfetched ->
+                    Log.w(TAG, "Product not fetched: ${unfetched.productId}, status=${unfetched.statusCode}")
+                }
                 if (productDetailsList.isEmpty()) {
                     Log.w(TAG, "No products found! Make sure product is set up in Google Play Console")
                 } else {
@@ -130,18 +135,17 @@ class BillingRepository @Inject constructor(
         billingClient.queryPurchasesAsync(params) { billingResult, purchasesList ->
             Log.d(TAG, "Purchases query result: responseCode=${billingResult.responseCode}, purchases=${purchasesList.size}")
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val hasAccess = purchasesList.any { purchase ->
-                    val hasProduct = purchase.products.contains(COMPETITIONS_PRODUCT_ID)
-                    val isPurchased = purchase.purchaseState == Purchase.PurchaseState.PURCHASED
-                    Log.d(TAG, "Purchase check: products=${purchase.products}, hasProduct=$hasProduct, isPurchased=$isPurchased")
-                    hasProduct && isPurchased
+                val owned = purchasesList.map { it.toOwnedPurchase() }
+                owned.forEach { purchase ->
+                    Log.d(TAG, "Purchase check: products=${purchase.productIds}, state=${purchase.purchaseState}")
                 }
+                val hasAccess = BillingEntitlement.hasCompetitionsAccess(owned)
                 Log.d(TAG, "Has competitions access: $hasAccess")
                 _hasCompetitionsAccess.value = hasAccess
 
                 // Acknowledge any unacknowledged purchases
                 purchasesList.forEach { purchase ->
-                    if (!purchase.isAcknowledged && purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
+                    if (BillingEntitlement.needsAcknowledgement(purchase.toOwnedPurchase())) {
                         Log.d(TAG, "Acknowledging purchase: ${purchase.products}")
                         handlePurchase(purchase)
                     }
@@ -154,13 +158,14 @@ class BillingRepository @Inject constructor(
 
     private fun handlePurchase(purchase: Purchase) {
         Log.d(TAG, "Handling purchase: ${purchase.products}, state=${purchase.purchaseState}, acknowledged=${purchase.isAcknowledged}")
+        val owned = purchase.toOwnedPurchase()
         if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
-            if (purchase.products.contains(COMPETITIONS_PRODUCT_ID)) {
+            if (BillingEntitlement.grantsCompetitions(owned)) {
                 Log.d(TAG, "Granting competitions access")
                 _hasCompetitionsAccess.value = true
             }
 
-            if (!purchase.isAcknowledged) {
+            if (BillingEntitlement.needsAcknowledgement(owned)) {
                 val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
                     .setPurchaseToken(purchase.purchaseToken)
                     .build()
