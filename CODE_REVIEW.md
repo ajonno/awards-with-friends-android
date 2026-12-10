@@ -92,6 +92,77 @@ Sign-out (the token removal, the 5 s timeout and the retire fallback) was not ru
 Line numbers in the findings updated on 9 Dec (evening) refer to `c6fa749`. Older `MainActivity.kt`
 citations elsewhere in this file predate the push-fix merge and are about 25 lines low.
 
+**Release review for 1.5.0, 10 Dec 2026 (evening), at `d7fe528`.** Branch
+`feature/release-1.5.0`, cut from `develop` at `c64be86` (which added the year grouping of past
+ceremonies to the work reviewed below):
+- `c4958cb` sets versionCode 19 and versionName 1.5.0.
+- `d7fe528` upgrades Play Billing from 7.1.1 to 8.3.0 (H7) and moves the entitlement rules into
+  `BillingEntitlement.kt`, with 15 tests.
+
+Four Opus reviewers re-read every file in their area at `c4958cb` (the areas of the refresh below).
+`d7fe528` landed during the review; B, C and D read it, and a fifth Opus reviewer reviewed the
+billing change on its own. PROD now runs backend `54ccd9b` (deployed 10 Dec), and the backend was
+read there. This replaces the earlier assumption that PROD ran `main` `3b54d27`.
+
+Checks by the orchestrator:
+- **Unit tests:** all 229 pass at `d7fe528`, on both `testDevDebugUnitTest` and `testProdReleaseUnitTest`.
+- **Build:** `bundleProdRelease` from `d7fe528` gives an 8.3 MB AAB.
+  - It is signed with the upload key `awards-key`, the same certificate as the 1.4.0 AAB.
+  - Application id `com.aamsco.awardswithfriends`, Firebase project `awardswithfriends-25718`.
+  - Billing 8.3.0 in the manifest; the permissions are unchanged.
+  - `lintProdRelease`: 0 errors, 70 warnings.
+- **Samsung, against PROD, signed in with a Google account that owns the product:** the minified
+  prodRelease APK, re-signed with the debug key so it installs over the debug build.
+  - Cold launch takes 1.2 s.
+  - Ceremonies are grouped by year ("This season 2027", "Previous seasons 2026").
+  - Competitions, the leaderboard and Profile work (Version 1.5.0, Build 19, Delete Account shown).
+  - Sign-out, then Google sign-in through Credential Manager, works, and the FCM token reaches PROD.
+  - Billing, on both 8.3.0 and 7.1.1: set-up and restore work, but the product query returns
+    nothing (M46).
+  - Also seen: M25's "Unknown Event", L66's blank Profile name, and M42's `PERMISSION_DENIED` log
+    after sign-out.
+- **PROD, read-only:**
+  - The Firestore indexes the app and `deleteAccount` need are READY: categories
+    (`ceremonyYear`, `displayOrder`), `ceremonyVotes` (`ceremonyKey`, `odUserId`), and the `odUserId`
+    overrides on `participants` and `votes` (collection and collection group).
+  - `config/appVersions` does not exist, so the update gate fails open.
+
+Results:
+- **Fixed:**
+  - H7, in `d7fe528`.
+  - On PROD by `54ccd9b`: H3, M5, M23, M24, M38, M44, L65 and the force-update note.
+  - M19, through the manifest default.
+- **Partly fixed:** H10 (the backend; the client timeout and message are still open), L69 and L71.
+- **Changed:**
+  - M10 goes from fixed back to partly fixed (M45).
+  - M30 is now live on PROD.
+  - M37, M39 and M40 have corrections.
+  - L30 is worse (L78), and L26 matters more (L72).
+- **New:** H11, M45, M46 and L72-L79.
+- **Per-area counts:**
+
+  | Area | Still holds | Partly fixed | Fixed | Changed | Worse |
+  |---|---|---|---|---|---|
+  | A | 37 | 6 | 16 | 4 | 0 |
+  | B | 36 | 5 | 1 | 3 | 1 |
+  | C | 39 | 1 | 1 (H7) | 0 | 0 |
+  | D | 30 | 9 | 14 | 0 | 0 |
+
+**Release blockers:** none in the code at `d7fe528`. H7 blocked `c4958cb` and is fixed. The crash
+paths found (M28, M41, M3, L75, L78) all exist in the live 1.4.0 or need malformed data.
+
+**Before or with the rollout** (not code):
+1. **H11:** correct the Data safety form and add a web account-deletion URL in Play Console.
+2. **M46:**
+   - check that the product is Active;
+   - run one license-tester purchase and restore from the internal track;
+   - check that Policy status shows no Billing warning.
+3. **H10:** delete one throwaway account on the PROD build against PROD. Only the user can run this,
+   because the release session creates no accounts on PROD.
+
+**Not blocking:** L77 (the keystore passwords are in the public repo's history; reset the upload
+key).
+
 **Update, 10 Dec 2026, at `f63f3e4`: interrupted deletion (M43) and the sign-out race (L55).**
 A review of `b17ab01` found that a deletion the server finished could be undone at the next
 launch. It reproduced on the Samsung against DEV and is fixed in the app (`cf251e2`, `f63f3e4`).
@@ -442,7 +513,12 @@ on every recreation (details below).
   `activityScope` with `lifecycleScope`, or cancel it in `onDestroy`.
 
 #### H3. FCM token is never removed on sign-out: notifications for a signed-out account keep arriving
-**Status (10 Dec 2026, `39005f8`):** partly fixed. The client is complete. develop now has
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD (`54ccd9b`, deployed 10 Dec).
+`removeFcmToken` exists (`users.ts:216-248`) and the client awaits it with a 5 s timeout
+(`PushTokenManager.kt:177-193`; caller `AuthRepository.kt:121-133`). Dead tokens are pruned on send
+(`notifications.ts:93, 110, 198-235`). Residuals: M21 (offline sign-out) and L55. Areas A, B, D.
+
+**Earlier status (10 Dec 2026, `39005f8`):** partly fixed. The client is complete. develop now has
 `removeFcmToken` and prunes stale tokens on send, so the comments "the backend then drops it" are
 true there; on DEV a sign-out took the test account from one token to none. PROD (`main`) has
 neither, so every PROD sign-out falls back to `deleteToken()`. The deletion part is fixed: the
@@ -550,7 +626,18 @@ and `notificationLogs` retention and the missing web deletion route (L64). Cites
   Function delete the Auth user (admin SDK) and just `signOut()` locally; handle re-auth.
 
 #### H7. Play Billing Library 7.1.1 is below the version Play will accept for updates
-**Status (10 Dec 2026, `39005f8`):** still holds, and now blocks releases. `billing = "7.1.1"`.
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed in `d7fe528`. It held at `c4958cb`, whose bundle declared
+Billing 7.1.1, and blocked the release there. `d7fe528` uses Play Billing 8.3.0, the plain `billing`
+artifact (`libs.versions.toml:20, 74-75`, `app/build.gradle.kts:129`), because billing-ktx 8.3
+depends on kotlin-stdlib 2.2, which Kotlin 2.0.21 cannot read. The prodRelease bundle declares
+`com.google.android.play.billingclient.version = 8.3.0`; version 8 is supported until 31 Aug 2027.
+`queryProductDetailsAsync` now reads `QueryProductDetailsResult` and logs each unfetched product with
+its status. The entitlement and acknowledgement rules moved, unchanged, into `BillingEntitlement.kt`
+with 15 tests. An Opus review of the commit found the behaviour unchanged (bytecode compared), that
+`setProductDetails` still fills the default offer token, and that no keep rule is needed (the AAR
+ships its own). Areas C and D. The device results and the purchase check still to do are in M46.
+
+**Earlier status (10 Dec 2026, `39005f8`):** still holds, and now blocks releases. `billing = "7.1.1"`.
 Google's deprecation FAQ (read 10 Dec 2026) gives version 7 an update deadline of 31 Aug 2026,
 extendable to 1 Nov 2026. Both have passed, so Play should refuse updates built with 7.1.1. Version
 8 is supported until 31 Aug 2027, and version 9 exists. Cites: `gradle/libs.versions.toml:20`.
@@ -615,7 +702,22 @@ C1 remains the proper fix.
   `authStateFlow` (H4).
 
 #### H10. Account deletion runs one long scan on the backend and will time out at PROD scale
-**Status (10 Dec 2026, `39005f8`):** new. Area D, with the orchestrator's device timings. Severity:
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. The release-blocking part is fixed on PROD.
+`deleteAccount` at `54ccd9b` (`users.ts:369-477`) no longer scans the collection: three indexed
+lookups (`:401-404`, `:409-412`, `:429-432`), 10 at a time, idempotent and resumable, with an index
+pre-check that refuses before deleting anything (`:386-398`) and `timeoutSeconds: 120` (`:372`). The
+`odUserId` indexes it needs are READY on PROD (`gcloud firestore indexes`, read on 10 Dec). Still open
+on the client:
+- `CloudFunctionsDataSource.kt:114-119` sets no timeout, so the client gives up at 70 s, before the
+  server's 120 s.
+- `ProfileViewModel.kt:88-91, 133-134` shows "Check your connection" for every failure,
+  `DEADLINE_EXCEEDED` included, and drops the server's own messages ("Nothing was deleted…").
+- `PendingDeletionResolver.kt:40-46` still says 60 s (a stale comment; the 5-minute window covers
+  120 s).
+
+No deletion has been run against PROD yet. Areas B and D.
+
+**Earlier status (10 Dec 2026, `39005f8`):** new. Area D, with the orchestrator's device timings. Severity:
 High. D rated it Medium, or High if PROD has many competitions; on DEV, with only 55 competitions,
 one deletion already took 45-51 s, and a deletion that cannot finish blocks the account deletion
 Play's policy requires.
@@ -639,6 +741,33 @@ Play's policy requires.
   and deletes the Auth user, and an `auth.user().onDelete` trigger (long timeout, retried) does the
   cleanup. Set `timeoutSeconds` explicitly, pass a matching `HttpsCallableOptions` timeout in
   `deleteAccount()`, and map `DEADLINE_EXCEEDED` to its own message.
+
+#### H11. Play's Data safety answers may not match what the app collects, and there is no web deletion URL
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area D. Severity: High (Play policy). The fix is in Play Console and
+on the website, not in the app. The entry assumes the form says "No data collected"; the release
+session checks the form in Play Console.
+- `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
+  `CloudFunctionsDataSource.kt:12-102`; `landing-page/privacy.html:141`; L64.
+- **What**: the app sends the following off the device, to Firebase acting for the developer:
+  - email, name, Google photo URL and Firebase uid;
+  - the password, to Firebase Auth only;
+  - the FCM token (`users/{uid}.fcmTokens`);
+  - competitions, joins and picks;
+  - what Firebase's SDKs collect automatically (IP address, user agent, installation ID).
+
+  The developer's own privacy policy lists name, email, profile picture and device identifiers.
+  Play's User Data policy treats an inaccurate Data safety form as a violation. 1.5.0 adds in-app
+  account deletion, so review will read the Data deletion answers. They need a web URL where users
+  can ask for deletion without the app, and there is no such page: `privacy.html:141` still says
+  "Delete your account by contacting support".
+- **Fix**: before or with this submission, update the Data safety form:
+  - personal info: email, name, user IDs;
+  - device or other IDs: the FCM token;
+  - app activity and user content: competitions and picks;
+  - for each, its purposes, that it is encrypted in transit, and that deletion is available.
+
+  Publish a deletion-request page and enter its URL. Update the privacy policy's "Your Rights" to
+  describe in-app deletion and any data that is kept (L64).
 
 ### Medium
 
@@ -722,7 +851,14 @@ L17 (fixed), L18 and L20.
   is modal. (Done as described in the status line, with SharedPreferences instead of DataStore.)
 
 #### M5. Notification deep-link payload is never consumed
-**Status (10 Dec 2026, `39005f8`):** partly fixed; the client is complete. develop now sends
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. The backend now sends the route data:
+`new_ceremony` (`admin.ts:3359-3365`; `ceremonyYear` only when the ceremony doc's `year` is a string)
+and `voting_locked` (`admin.ts:3503-3509`, always). `player_joined` sends `competitionId`
+(`competitions.ts:489-492`). The client side is complete (`PushRoute.kt:23-31`,
+`MainActivity.kt:127-129, 218-223`, `NavGraph.kt:50-81`). Residuals: M22, L23, L24, L25, L51.
+Area A.
+
+**Earlier status (10 Dec 2026, `39005f8`):** partly fixed; the client is complete. develop now sends
 `ceremonyYear` and `event` for `new_ceremony` (only when the ceremony doc has a string `year`) and
 for `voting_locked`, so ceremony taps should open the ceremony on DEV (read, not run). PROD sends
 neither, so every PROD ceremony tap still pops to the Ceremonies tab. Remaining: deploying develop
@@ -831,7 +967,13 @@ still backed up (see L18).
   - `gradle.properties`: enable `org.gradle.caching=true` and `org.gradle.configuration-cache=true`.
 
 #### M10. Deleted or inaccessible competition shows an infinite spinner
-**Status (10 Dec 2026, `39005f8`):** fixed. A server-confirmed missing document, or an error before
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed (was fixed). A server-confirmed missing
+document shows "Competition not available" (`CompetitionLoader.kt:57-64`). A Firestore listener
+error never reaches `onError` on a device, because Firestore delivers it as a
+`CancellationException` and the loader rethrows it (M45). Not hit on PROD today: any signed-in user
+can read a competition. Area B.
+
+**Earlier status (10 Dec 2026, `39005f8`):** fixed. A server-confirmed missing document, or an error before
 any data, sets `isUnavailable`; a cache-only miss keeps waiting; the screen shows "Competition not
 available" with Back; a same-id `initialize()` after the listener ended listens again. 13 JVM tests
 in `CompetitionLoaderTest`. The spinner's remaining wait on the categories query is M29. Cites:
@@ -979,6 +1121,19 @@ coroutine per drag event. Cites: `CeremonyDetailScreen.kt:718-910` (`:788-794`),
   `Modifier.anchoredDraggable` or a single `draggable` state instead of per-event coroutines.
 
 #### M16. Test coverage
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. 229 unit tests in 15 files at `d7fe528`
+(214 at `c4958cb`, plus 15 in `BillingEntitlementTest`); all pass on `testDevDebugUnitTest` and
+`testProdReleaseUnitTest`. Still untested:
+- `AuthRepository`'s merge write and its order (a regression to a plain `set()` passes every test);
+- `PushTokenManager`'s wiring, including `not-found` (L76); `PendingDeletionPrefs`;
+  `checkAccountStillExists`; `ProfileViewModel` and `ProfileScreen`'s dialogs;
+- `LeaderboardViewModel` and the Firestore model mapping;
+- `BillingRepository`'s `toOwnedPurchase` and `QueryProductDetailsResult` handling;
+- `CompetitionLoaderTest` ends its fake flow with `RuntimeException`, never with the
+  `CancellationException` Firestore emits (M45).
+
+Areas A-D.
+
 **Update (10 Dec 2026, `f63f3e4`):** added `TokenRegistrationGuardTest` (17),
 `RegisterTokenGuardedTest` (10), `PendingDeletionPolicyTest` (21) and 6 order tests in
 `AccountDeletionTest`, for 185. The uid and pending-deletion checks on token sends are now
@@ -987,7 +1142,7 @@ tested through `registerTokenGuarded`, and removing them fails tests. Still unte
 and which calls go through the guard), except where `AccountDeletion.run`'s required steps enforce
 the order (the second review of `e8ca60a` found the same gap). `RetryWithDelaysTest`'s
 default-sleep test now measures the wait.
-**Status (10 Dec 2026, `39005f8`):** partly fixed. Added since `c6fa749`: `SignOutStateTest` (9),
+**Earlier status (10 Dec 2026, `39005f8`):** partly fixed. Added since `c6fa749`: `SignOutStateTest` (9),
 `CompetitionLoaderTest` (13), `NotificationChannelsTest` (8), `UserProfileFieldsTest` (14),
 `RetryWithDelaysTest` (8) and `AccountDeletionTest` (11; the five added in `39005f8` test the pure
 `isAccountGoneErrorCode` that D suggested), for 131 tests. Still untested, though these lines carry
@@ -1146,7 +1301,14 @@ The real Profile screen while signed in was not seen.
   show its dialog (the bounded case in M17). The footer and KDoc are already corrected.
 
 #### M19. Background pushes bypass the app's notification channel
-**Status (10 Dec 2026, `39005f8`):** fixed on the client; changed by M37. The manifest default is
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed. The manifest default is `awards_alerts`
+(`AndroidManifest.xml:49-51`). PROD now sends `channelId: "competition_updates"`
+(`notifications.ts:12, 76-81`). 1.5.0 deletes that channel at start-up (`AwardsWithFriendsApp.kt:41`),
+so FCM falls back to the manifest default (checked in FCM 24.1.0
+`CommonNotificationBuilder.getOrCreateChannel`), and background pushes show as heads-up banners.
+Area A.
+
+**Earlier status (10 Dec 2026, `39005f8`):** fixed on the client; changed by M37. The manifest default is
 now `awards_alerts`, not `competition_updates`. develop still names `competition_updates`, which new
 builds delete, so FCM falls back to the manifest default as M37 describes. Cites:
 `AndroidManifest.xml:46-54`; develop `notifications.ts:12, 76-81`.
@@ -1239,7 +1401,12 @@ account, because develop lets any signed-in user read any competition (see M39).
   the detail screen (M10).
 
 #### M23. A new account can lose its push token on first sign-in
-**Status (10 Dec 2026, `39005f8`):** partly fixed: fixed in the app and on DEV, still open on PROD.
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. `onUserCreated` is a transaction that fills
+only missing fields and never resets `fcmTokens` (`users.ts:62-112`); `updateFcmToken` creates a
+missing profile in a transaction (`:157-195`). Residual: the store build 1.4.0's non-merge `set` can
+still clear tokens until its users update; the rules allow that on purpose. Areas A and D.
+
+**Earlier status (10 Dec 2026, `39005f8`):** partly fixed: fixed in the app and on DEV, still open on PROD.
 On DEV no device sign-up lost its token. t2-t6 had exactly one from the first read that found the
 document (+0 s for t4-t6, +3 s for t2 and t3) to +45 s. t1's document had none at +6 s and one from
 +10 s on (registration came 9-11 s after sign-up, cause unknown), so t1 did not have a token
@@ -1273,7 +1440,11 @@ Store builds older than this one keep losing the token until users update. Cites
   the user document is written, or retry on failure.
 
 #### M24. The two backend push branches must be deployed together
-**Status (10 Dec 2026, `39005f8`):** partly fixed: done on develop, not on PROD. develop has both
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. `54ccd9b` has the token move
+(`users.ts:120-131, 200`) and the owner-or-admin `users` read (`firestore.rules:37-42`). Nothing the
+app reads is refused by it. Areas A, B, D.
+
+**Earlier status (10 Dec 2026, `39005f8`):** partly fixed: done on develop, not on PROD. develop has both
 the token move and the owner-or-admin read rule for `users`; the app reads only its own profile,
 which that rule allows. `scripts/deploy-backend.mjs` deploys `firestore:rules` first and runs the
 functions deploy only if that succeeded. PROD has neither change: deploy develop with that script,
@@ -1293,7 +1464,10 @@ not with `firebase deploy --only functions`. Cites: `AuthRepository.kt:202`; dev
   latter alone.
 
 #### M25. Competition detail and invite text say "Unknown Event"
-**Status (10 Dec 2026, `39005f8`):** still holds. `eventDisplayName` still falls back to "Unknown
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds. Seen on the Samsung with the 1.5.0
+prodRelease build against PROD: a competition reads "2026 Unknown Event". Areas B and C.
+
+**Earlier status (10 Dec 2026, `39005f8`):** still holds. `eventDisplayName` still falls back to "Unknown
 Event", and neither `createCompetition` nor the backend type has `ceremonyName`. Cites:
 `Competition.kt:24, 30-31`, `CompetitionDetailScreen.kt:88, 184, 260`, `InviteBottomSheet.kt:33`;
 backend `competitions.ts:91-106`, `types.ts:75-86`.
@@ -1384,7 +1558,13 @@ never clears `isLoading`, so the spinner still waits on the unrendered categorie
   sections.
 
 #### M30. Other players' picks are hidden only by the client
-**Status (10 Dec 2026, `39005f8`):** still holds. `ceremonyVotes` are readable by any signed-in
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds, and is now live on PROD. `54ccd9b` lets any
+signed-in user read every `ceremonyVotes` document (`firestore.rules:162-165`). `main` had no
+`ceremonyVotes` rule, so all those reads were refused. Other players' picks can now be read before
+results. Restricting reads to the owner would break the leaderboard's picks sheet, which would then
+show "No Picks" (L28), so the fix needs a callable. Area B.
+
+**Earlier status (10 Dec 2026, `39005f8`):** still holds. `ceremonyVotes` are readable by any signed-in
 user, and `canViewPicks` is `status != "open"`, so it is true for null, inactive and closed. The
 rules lines moved. Cites: develop `firestore.rules:162-165`;
 `LeaderboardViewModel.kt:30-31, 99-101`, `FirestoreDataSource.kt:189-201`,
@@ -1497,7 +1677,13 @@ injected `sleep`, so the code that carries the M23 and H6 fixes (`AuthRepository
   `PushTokenManager`'s timeout and retire logic and `NotificationPromptStore`.
 
 #### M37. Pushes never show a heads-up banner
-**Status (10 Dec 2026, `39005f8`):** fixed. Follow-ups: develop's comment that the channel "must
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed, with a correction and a gap. Correction: 1.4.0's
+manifest (`ffda97f`) has no `default_notification_channel_id`, so 1.4.0's background pushes use FCM's
+"Miscellaneous" fallback channel (importance 3), not `competition_updates`. The later backend switch
+to `awards_alerts` is still safe for delivery. Gap: the carry-over of a user's block reads only
+`competition_updates` (L72). The backend comment at `notifications.ts:11` is stale. Area A.
+
+**Earlier status (10 Dec 2026, `39005f8`):** fixed. Follow-ups: develop's comment that the channel "must
 match AWFFirebaseMessagingService.CHANNEL_ID" is no longer true (delivery works through the
 fallback; switch the backend after rollout, as planned), and the new channel description repeats
 L19's "Winners announced". Only an importance below DEFAULT carries over from the old channel;
@@ -1533,7 +1719,12 @@ tests: pushes reached the tray, foreground and background, with no banner).
   Notification pop-up style); that is outside the app's control.
 
 #### M38. develop's `updateFcmToken` can re-create `users/{uid}` for a deleted account
-**Status (10 Dec 2026, `f63f3e4`):** client part done: the app blocks token registration from
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. Inside the transaction `updateFcmToken`
+calls `auth.getUser(uid)` before creating a missing profile and returns `not-found`
+(`users.ts:167-183`). `deleteAccount` deletes `users/{uid}` again after `deleteUser`
+(`:446, 450, 468`). The client's handling of `not-found` is L76. Areas A and D.
+
+**Earlier status (10 Dec 2026, `f63f3e4`):** client part done: the app blocks token registration from
 before the deletion request until the deletion is settled, across restarts (M43, L55); t8 and t9
 showed no re-creation after a kill. The backend part is open and still needed: another device or
 an app without this fix, still signed in to the deleted account, can re-create the profile.
@@ -1564,7 +1755,12 @@ agrees and extends it in M43 (cross-area with H6).
   (L55).
 
 #### M39. Any signed-in user can list every competition, its invite code and its members
-**Status (10 Dec 2026, `39005f8`):** new. Area B (backend rules).
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds, now confirmed on PROD
+(`firestore.rules:103-106, 119-121, 150-153`). Correction: "Android copes: a denied detail read
+already shows 'not available'" is wrong on a device. The screen spins or freezes instead (M45). Fix
+M45 before tightening these rules. Area B.
+
+**Earlier status (10 Dec 2026, `39005f8`):** new. Area B (backend rules).
 - develop `firestore.rules:28-31, 103-106, 119-121, 150-153`, `competitions.ts:100, 170-237`
 - **What**: the rules allow `read`, which includes `list`, on `competitions`,
   `competitions/{id}/participants` and `inviteCodes` to any signed-in user, and the `isParticipant`
@@ -1581,7 +1777,12 @@ agrees and extends it in M43 (cross-area with H6).
   (`FirestoreService.swift:47, 207, 215`) before tightening.
 
 #### M40. The leaderboard never listens again after its listeners end, and keeps stale state
-**Status (10 Dec 2026, `39005f8`):** new; the sign-out path is inferred, not run. Area B.
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds. Correction: after sign-out the snackbar reads
+"Error getting DocumentReference snapshot" or "Error getting Query snapshot", not
+"PERMISSION_DENIED: …", because the error arrives as Firestore's `CancellationException` (L21).
+Area B.
+
+**Earlier status (10 Dec 2026, `39005f8`):** new; the sign-out path is inferred, not run. Area B.
 - `LeaderboardViewModel.kt:49-54, 56-87`, `LeaderboardScreen.kt:46-51`; develop
   `firestore.rules:103-106, 119-121`
 - **What**: `initialize()` returns early whenever the id matches, even after its collectors have
@@ -1645,7 +1846,13 @@ frozen data is inferred. A consequence of C1 and H4.
   `flatMapLatest`.
 
 #### M43. An interrupted deletion leaves the app signed in as a deleted account, and the client checks only once
-**Status (10 Dec 2026, `f63f3e4`):** fixed in the app. Reproduced at `b17ab01` on the Samsung
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed in the app (unchanged). The backend half is closed
+on PROD by M38. A `deleteUser` failure now throws `internal` (`users.ts:449-461`), so the client
+reports a failure. The profile comes back after the 5-minute window only for an account that still
+exists, which is correct. The UX residuals are unchanged. `PendingDeletionResolver.kt:41-46` still
+assumes the 60 s default; the server now sets 120 s, which the window still covers. Areas A and D.
+
+**Earlier status (10 Dec 2026, `f63f3e4`):** fixed in the app. Reproduced at `b17ab01` on the Samsung
 against DEV (t7: the profile came back about 7 s after relaunch). `cf251e2` and `f63f3e4` add the
 persisted pending-deletion block and its settling (see the update at the top). With it, a kill
 followed by a relaunch after 60 s (t8, and t11 on the final build) or after 5 s (t9) left no
@@ -1692,7 +1899,12 @@ profile behind. Still open:
   reporting failure. Backend: M38's `getUser(uid)` check.
 
 #### M44. Another device signed in to the same account can re-create the deleted profile
-**Status (10 Dec 2026, `e8ca60a`):** new from the second review; open. Existed before this branch
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. A second device's `updateFcmToken` gets
+`not-found` and writes nothing (`users.ts:167-183`). Residual: that device stays signed in as the
+deleted account until its ID token refresh fails (up to about an hour), and retries `not-found` four
+times (L76). Areas A and D.
+
+**Earlier status (10 Dec 2026, `e8ca60a`):** new from the second review; open. Existed before this branch
 (M38). The fix is on the backend.
 - `PushTokenManager.kt:83-89, 103-114`, `MainActivity.kt:101-107`,
   `AWFFirebaseMessagingService.kt:33`, `AndroidManifest.xml:20-36`; develop `users.ts:156-165`; M38,
@@ -1711,6 +1923,66 @@ profile behind. Still open:
 - **Fix**: backend: in `updateFcmToken`, check that the Auth user exists (`getAuth().getUser(uid)`)
   before creating a missing `users/{uid}`, or never create there (M38). This also closes L69 and
   L71.
+
+#### M45. Competition detail never handles a Firestore listener error: the loader rethrows it as a cancellation
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area B. Not hit on PROD today; it becomes live when M39's rule fix
+ships.
+- `CompetitionLoader.kt:43-53` (rethrow at `:46`), `:66-71`; `FirestoreDataSource.kt:91-96`;
+  `CompetitionLoaderTest.kt:145, 158, 178`.
+- **What**: Firestore 25.1.2's `snapshots()` ends a failed listener by cancelling its producer with a
+  `CancellationException` whose cause is the Firestore error (`FirestoreKt$snapshots$1`, confirmed with
+  `javap`).
+  - kotlinx's `catch` passes that exception to its handler. `CompetitionLoader` then does
+    `if (e is CancellationException) throw e`, so `onError` never runs on a device and the job ends
+    silently.
+  - That the receive side throws the cause to the collector is inferred; L21 records the same
+    behaviour end to end.
+- **Result**:
+  - An error before any data leaves the spinner forever, with no "Competition not available".
+  - An error after data leaves the competition frozen, with no message.
+- **Why PROD doesn't hit it today**: `54ccd9b` lets any signed-in user read any competition
+  (`firestore.rules:106`), so the listener errors only after sign-out, when the screen is already
+  gone. Once M39 restricts reads to participants, a notification tapped for a competition the user
+  has left would spin forever, which is M10's original bug.
+- **Why the tests pass**: they end the fake flow with `RuntimeException`.
+- **Fix**: in the `catch`, rethrow only when the collector itself is cancelled
+  (`currentCoroutineContext().ensureActive()`), then treat `e.cause ?: e` as the error. Or build the
+  flow with `callbackFlow` and `close(exception)`. Add a test that ends the fake flow with
+  `CancellationException("…", FirebaseFirestoreException(...))`.
+
+#### M46. The Billing 8.3.0 purchase path has not been run end to end
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new; open. This entry records the checks on the H7 upgrade: the billing
+review and the orchestrator's device run.
+- `BillingRepository.kt` (`queryProductDetailsAsync`, `launchPurchaseFlow`, `queryPurchases`),
+  `BillingEntitlement.kt`; product `com.awardswithfriends.competitions`.
+- **Device run.** The Samsung, against PROD, signed in with a Google account that owns the product,
+  running the minified prodRelease APK re-signed with the debug key.
+  - Set-up connects.
+  - The purchases query finds the owned purchase in state PURCHASED, so `hasCompetitionsAccess` is
+    true and restore works.
+  - The product query returns no products, and lists the product as unfetched with status 3
+    (`PRODUCT_NOT_FOUND`). The 7.1.1 build also returns none, so the upgrade did not cause this.
+  - Likely causes (inferred): Play does not recognise a sideloaded build, or the product is not Active
+    in Play Console.
+  - The purchase sheet could not be opened. There are no product details, and an account that owns
+    the product never sees the paywall.
+- **What is untested on 8.3.0**: loading product details, opening the purchase sheet, a purchase and
+  its acknowledgement.
+  - If the product query also fails for builds installed from Play, the paywall has no price and its
+    Buy button does nothing.
+  - That would keep Create and Join locked for new users whenever `requiresPaymentForCompetitions`
+    is true.
+- **Check before or right after rollout**:
+  - In Play Console, confirm the one-time product is Active.
+  - Add a test account under Settings, License testing, install from the internal testing track, and
+    run one test purchase and one restore.
+  - Confirm that Policy status shows no Billing Library warning for the new build.
+- **Smaller points from the billing review:**
+  - H5 and M35 still hold.
+  - Billing 8's automatic reconnection (`enableAutoServiceReconnection`) is not adopted.
+  - The tests cover neither `toOwnedPurchase` nor the `QueryProductDetailsResult` handling.
+    `testImplementation("org.json:json")` would let them build `Purchase` objects.
+  - The product-id test cannot catch a mismatch with the Console.
 
 ### Low
 
@@ -1929,12 +2201,15 @@ profile behind. Still open:
   (in one the relaunch restored saved state, so the launch intent was correctly ignored).
   `MainActivity.kt:132-134`. After a reboot the task's original intent is delivered again without
   saved state. Fix: ignore extras when `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` is set.
-- **L26** — **Status (10 Dec 2026, `39005f8`):** still holds. Startup deletes only
+- **L26** — **Earlier status (10 Dec 2026, `39005f8`):** still holds. Startup deletes only
   `competition_updates`; FCM's fallback channel stays. Cites: `AwardsWithFriendsApp.kt:25-42`.
   *As found (9 Dec, evening):* Upgraded installs keep FCM's fallback "Miscellaneous" channel from earlier background
   pushes. `AwardsWithFriendsApp.kt:25-34`. Fix: delete it in `createNotificationChannels()`
   (channel id inferred: `fcm_fallback_notification_channel`).
-- **L27** — **Status (10 Dec 2026, `39005f8`):** partly fixed. Write side fixed in `960f648`: the
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds, and matters more than written: 1.4.0's
+    background pushes used FCM's "Miscellaneous" fallback channel, which 1.5.0 neither reads nor deletes
+    (L72). Area A.
+- **L27** — **Earlier status (10 Dec 2026, `39005f8`):** partly fixed. Write side fixed in `960f648`: the
   profile write uses `photoUrl` (it wrote `photoURL` before). Read side still holds:
   `Participant.photoURL` and `User.photoURL` are always null, because the backend writes `photoUrl`
   and Firestore's mapper is case-sensitive. Nothing visible breaks today (no Android or iOS screen
@@ -1952,6 +2227,8 @@ profile behind. Still open:
   every snapshot logs "No setter/field" warnings (inferred). Note for M11: nothing writes
   `participantIds`, so `whereArrayContains("participantIds", uid)` would return nothing; batch
   `whereIn(documentId, ≤30)` instead.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds (partly fixed). Two more mapping traps are in
+    L79. Area B.
 - **L28** — **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
   `LeaderboardScreen.kt:253-261, 302-323`, `LeaderboardViewModel.kt:92`,
   `FirestoreDataSource.kt:189-194`.
@@ -1967,7 +2244,7 @@ profile behind. Still open:
   `collectAsState` instead of `collectAsStateWithLifecycle` (`LeaderboardScreen.kt:41`,
   `CompetitionDetailScreen.kt:41`, `CategoryDetailScreen.kt:51`); deprecated `Icons.Default.Logout`
   (`CompetitionDetailScreen.kt:373`).
-- **L30** — **Status (10 Dec 2026, `39005f8`):** still holds. The legacy subcollection reads still
+- **L30** — **Earlier status (10 Dec 2026, `39005f8`):** still holds. The legacy subcollection reads still
   have no matching rule (only `match /ceremonies/{year}`), and `createCompetition` now always writes
   `ceremonyYear` and `event`. `categoriesFlowByCeremonyId` is still called from
   `CompetitionViewModel`. Cites: `FirestoreDataSource.kt:140-160`, `CeremonyRepository.kt:49-58`,
@@ -1976,6 +2253,8 @@ profile behind. Still open:
   *As found (9 Dec, evening):* The legacy `ceremonies/{id}/categories` and `nominees` reads are denied by the rules
   (`FirestoreDataSource.kt:127-146`; only `match /ceremonies/{year}` exists). Every
   backend-created competition has `ceremonyYear`, so the path is dead. Delete it.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** worse. A competition with no `ceremonyYear` and a blank
+    `ceremonyId` crashes the app when opened (L78). Area B.
 - **L31** — **Status (10 Dec 2026, `39005f8`):** still holds (B); worse than written (C). Categories
   with a null `event` show in every ceremony of the year, and the server matches competitions to
   `category.event` strictly, so a vote on one fails with "not in any open competitions" unless the
@@ -2283,7 +2562,10 @@ profile behind. Still open:
     call as "unknown" and showing "Sign in again to delete your account"; that part was not taken
     (see the residual).
 - **L64** — Deletion keeps the user's id and name or email in `notificationLogs`, and Play's web
-  deletion route is missing. **Status (10 Dec 2026, `39005f8`):** new. Area D.
+  deletion route is missing. **Earlier status (10 Dec 2026, `39005f8`):** new. Area D.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds; the Play part is now H11. There is still no web
+    deletion page, and `landing-page/privacy.html:141` ("Delete your account by contacting support") is
+    stale. Area D.
   - develop `users.ts:230-369` (never touches `notificationLogs`), `notifications.ts:113-140`,
     `admin.ts:3320-3336` (`recipientNames.push(displayName || email)`),
     `competitions.ts:281-285, 455-490`; `ProfileScreen.kt:228, 321-323` ("all your data", "all
@@ -2298,7 +2580,10 @@ profile behind. Still open:
     disclose the retention and soften the copy. Publish a deletion-request page or form and enter
     its URL in Play Console.
 - **L65** — `deleteAccount` reports success when `auth.deleteUser` fails.
-  **Status (10 Dec 2026, `39005f8`):** new; known from device testing, confirmed by D. Area D.
+  **Earlier status (10 Dec 2026, `39005f8`):** new; known from device testing, confirmed by D. Area D.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD. `users.ts:449-461` throws `internal`
+    unless the error is `auth/user-not-found`. The client drops the server's message and shows "Check your
+    connection" (`ProfileViewModel.kt:88-91`; H10). Area D.
   - develop `users.ts:357-367`, main `users.ts:228-238`; `AccountDeletion.kt:31-45`; develop
     `competitions.ts:63-66, 240-243`, main `competitions.ts:54, 226` ("User profile not found")
   - **What**: the client then signs out as if the deletion were done, and the Auth user survives. A
@@ -2312,7 +2597,10 @@ profile behind. Still open:
     Optionally run the profile fill (`saveProfileThenRegisterToken`) on every sign-in, email
     included; it fills only missing fields, so it is safe there.
 - **L66** — Profile shows "User" and no photo for email sign-ups.
-  **Status (10 Dec 2026, `39005f8`):** new; known from device testing, confirmed by D. Area D.
+  **Earlier status (10 Dec 2026, `39005f8`):** new; known from device testing, confirmed by D. Area D.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds. Seen on the Samsung with the 1.5.0
+    prodRelease build against PROD: the Profile name is blank for an account with no Auth display name.
+    Area D.
   - `ProfileScreen.kt:82, 103` (reads `FirebaseUser.displayName`/`photoUrl`),
     `AuthRepository.kt:104-111, 200-223` (writes only Firestore, never `updateProfile`)
   - **What**: email accounts have no Auth display name, so the header shows "User", and the name the
@@ -2346,7 +2634,11 @@ profile behind. Still open:
 *Low findings from the second review of `e8ca60a` (10 Dec 2026), all open:*
 
 - **L69** — A kill straight after a successful deletion can bring back the deleted session with no
-  block. **Status (10 Dec 2026, `e8ca60a`):** new; open. The window is milliseconds.
+  block. **Earlier status (10 Dec 2026, `e8ca60a`):** new; open. The window is milliseconds.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. On PROD the profile can no longer come
+    back (`users.ts:167-183`). Residual: the restored session gets `not-found` four times (L76) and stays
+    signed in as the deleted account until its ID token refresh fails (up to about an hour). Areas A
+    and D.
   - `AccountDeletion.kt:58-59`, `PendingDeletionResolver.kt:120-121`, `PendingDeletionPrefs.kt`;
     firebase-auth 23.2.0 `zzby.zza`.
   - **What**: on success the app calls `signOutLocally()` and then `endTokenBlock()`. The marker is
@@ -2375,8 +2667,12 @@ profile behind. Still open:
   - **Fix**: start a new round when the marker changes, or schedule another round when one ends
     STILL_PENDING. Log a blocked `onNewToken`.
 - **L71** — The resolver erases the block when nobody is signed in, so a quick sign-out and
-  sign-in during a running deletion can re-create the profile. **Status (10 Dec 2026,
+  sign-in during a running deletion can re-create the profile. **Earlier status (10 Dec 2026,
   `e8ca60a`):** new; open.
+  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. On PROD the re-creation is closed: the
+    profile is refused (`users.ts:167-183`) or removed by the final delete (`:468`). The client still
+    clears the marker when nobody is signed in (`PendingDeletionResolver.kt:69, 109-116`), which is now
+    harmless. Areas A and D.
   - `PendingDeletionResolver.kt:69, 109-116`, `PushTokenManager.kt:83-89`.
   - **What**: `decide` returns CLEAR when nobody is signed in (`:69`), and `resolveOnce` then
     clears the marker (`:109-116`). The scenario:
@@ -2391,23 +2687,151 @@ profile behind. Still open:
   - **Fix**: the backend check (M38, M44). On the client, keep the marker while nobody is signed
     in. Clear it only on "gone", after the window, or when a different account signs in.
 
+*Low findings from the release review of `d7fe528` (10 Dec 2026), all open:*
+
+- **L72** — The block carried over from 1.4.0 ignores the channel that 1.4.0's background pushes
+  used. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area A.
+  - 1.5.0: `AwardsWithFriendsApp.kt:30-34, 41`, `util/NotificationChannels.kt:29-34`.
+  - 1.4.0 (`ffda97f`): the manifest has no `default_notification_channel_id`.
+  - Old PROD backend `main`: `notifications.ts:55` names no channel.
+  - FCM 24.1.0: `CommonNotificationBuilder.getOrCreateChannel`.
+  - **What**: on 1.4.0 every push shown in the background (the usual case) went to FCM's
+    "Miscellaneous" fallback channel. Only foreground pushes used "Competition Updates". 1.5.0 copies
+    a block or a lower importance into `awards_alerts` only from `competition_updates`.
+  - **Failure**: a user who turned off "Miscellaneous" on 1.4.0 updates. `awards_alerts` is created
+    at HIGH, and the pushes they turned off come back as heads-up banners. Settings still shows the
+    orphaned "Miscellaneous" as Off (L26).
+  - The PROD-ran-`main` premise and the long-press path are inferred. The channel facts were checked
+    in the manifest, the backend and the SDK bytecode.
+  - **Fix**: also read `fcm_fallback_notification_channel` in `createNotificationChannels()`.
+    - Carry over the lower importance of the two when either is below DEFAULT, then delete both
+      (this fixes L26).
+    - Make `importanceForAlerts` take both values, and add the cases to `NotificationChannelsTest`.
+- **L73** — Ceremony dates show one day early west of UTC, and can disagree with their year group.
+  **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area C.
+  - `CeremoniesScreen.kt:412-419`; `CeremonyYearGrouping.kt:48`.
+  - **How dates are stored**: at UTC midnight (the web admin's `type="date"` through
+    `new Date("YYYY-MM-DD")`; `import.ts` and the `admin.ts` seeders do the same).
+  - **What**: the row formats the date in the device's zone, while the grouping reads it in UTC.
+    - The Golden Globes stored for "2026-01-11" reads "Jan 10, 2026" anywhere in the Americas.
+    - A ceremony on "2027-01-01" reads "Dec 31, 2026" under the 2027 heading.
+  - **Scope**: the row has been wrong since before this release (iOS has the same row bug). The
+    grouping makes it visible.
+  - **Severity**: Low, assuming few users are west of UTC. Re-rate it to Medium if the Americas
+    matter.
+  - **Fix**: format in UTC (`timeZone = TimeZone.getTimeZone("UTC")`, or a remembered
+    `DateTimeFormatter` at `ZoneOffset.UTC`, which also closes L7). Do the same on iOS.
+- **L74** — East of UTC, a past-season year closes on the day its last ceremony airs. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new.
+  Area C.
+  - `CeremonyYearGrouping.kt:48-51, 64`; `CeremoniesScreen.kt:66-70`; `CeremonyYearGroupingTest.kt:268-286`
+    (only zones behind UTC are tested).
+  - **What**: "upcoming" compares the ceremony's UTC day with the device's local date and ignores
+    `status`.
+    - In UTC+11, a US-evening show stored as day D has its year closed about 11 hours before it
+      starts. An example is the Emmys at 8 pm ET, about D+1 00:00Z.
+    - It applies only to a year below the season year that has no other upcoming ceremony. From
+      1 July that is the current calendar year: for example the Emmys or European Film Awards
+      2026, seen after 1 July 2026.
+    - On the day Australian users follow it live, that ceremony is folded into a collapsed
+      "Previous seasons" card.
+  - **Parity**: iOS `83f0e38` has the same rule.
+  - **Fix (both apps)**: keep a year open while any of its ceremonies is `upcoming` or `live`, or
+    allow a day of grace. Add a UTC+11 test.
+- **L75** — A category with duplicate or missing nominee ids crashes the ceremony sheet. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new;
+  inferred, data-dependent, and it existed before this release. Area C.
+  - `CeremonyDetailScreen.kt:645-648` (`items(category.nominees, key = { it.id })`), `Nominee.kt:8`
+    (`id` defaults to `""`).
+  - **What**: `LazyColumn` throws "Key … was already used" when two nominees share an id, or when
+    two have none.
+    - `import.ts` rejects duplicates (`:251-258`), and the web admin uses `crypto.randomUUID()`.
+    - The older seeding callables slug and truncate ids to 50 characters with no duplicate check
+      (`admin.ts:1808-1824, 3237-3243`).
+    - PROD data was not checked.
+  - **Fix**: key on the index and the id (`itemsIndexed`), or remove duplicates before display.
+    Optionally run a one-off PROD query for duplicate or empty nominee ids.
+- **L76** — `updateFcmToken`'s new `not-found` is retried like a network error and never acted on.
+  **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area D.
+  - `PushTokenManager.kt:62-70, 103-114, 210`, `RetryWithDelays.kt:28-37`; backend
+    `users.ts:177-179`.
+  - **What**: a session whose Auth user is gone (M44's second device, L69, M43 edge cases) gets
+    `not-found`. The client retries it 4 times over about 22 s, then logs and gives up.
+    - It never checks the account or signs out.
+    - The device stays on Home as the deleted account until its ID token refresh fails (up to about
+      an hour).
+    - Create and Join fail with server errors there.
+    - Nothing is re-created, and at most 4 calls are made per trigger.
+  - **Fix**: treat `FirebaseFunctionsException.Code.NOT_FOUND` as final in `registerTokenGuarded`.
+    Then run `checkAccountStillExists`, and sign out locally on `GONE`.
+- **L77** — The keystore passwords are in the public repo's history. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area D. Severity: Low
+  (security hygiene).
+  - `.gitignore:13-15`. `app/keystore.properties` was committed in the initial commit `6a4071f`
+    and removed in `6a7bbdc`.
+  - **What**: the file holds the store and key passwords (values not printed in this review).
+    - `6a4071f` is on `github/main`, and `gh` reports `ajonno/awards-with-friends-android` as
+      public.
+    - No keystore binary is anywhere in the history, so the passwords alone cannot sign a build.
+    - Whether they are the current passwords was not checked.
+    - The 1.5.0 AAB is signed with the upload key, the same certificate as 1.4.0, so under Play App
+      Signing this is the resettable upload key (inferred).
+  - **Fix**: request an upload-key reset in Play Console with a new keystore and new passwords, and
+    treat the old passwords as public. A history rewrite does little now that the repo is public.
+- **L78** — Opening a competition whose document has no `ceremonyYear` crashes the app. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new.
+  Area B.
+  - `CompetitionViewModel.kt:74-78, 100-102`, `FirestoreDataSource.kt:140-147`, `Competition.kt:12-13`.
+  - **What**: the legacy path calls `collection("ceremonies").document("")`, because no backend
+    writer sets `ceremonyId`.
+    - That throws `IllegalArgumentException` (confirmed with `javap`) while the flow is being built
+      inside `viewModelScope.launch`, before `.catch` is attached, so the app crashes.
+    - No backend path writes such a document.
+    - L58 does let an owner rewrite their own competition, and a manual edit would do the same.
+  - **Fix**: delete the legacy path (L30). At minimum, skip it when `ceremonyId` is blank and show
+    the error state.
+- **L79** — Two model-mapping traps in unused code. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new; latent. Area B.
+  - `User.kt:8-9` with `UserProfileFields.kt:44`; `Vote.kt:13`.
+  - **What**:
+    - `User`'s `@DocumentId val uid` clashes with the `uid` field the app writes into `users/{uid}`.
+      Firestore then throws "cannot apply @DocumentId" on every read, so wiring up
+      `userFlow`/`currentUserFlow` (dead today, M14) would fail.
+    - `Vote.isCorrect` maps to the property "correct", so the stored `isCorrect` is never filled in.
+      Both were confirmed in the Firestore mapper's bytecode.
+  - **Fix**:
+    - Drop `@DocumentId` from `User.uid`, or stop writing `uid`.
+    - Rename the Vote property with `@get:PropertyName("isCorrect")`/`@set:` on a `var`, or delete
+      it.
+
 ---
 
 ## 3. Recommended next steps (priority order)
 
+*Added 10 Dec (release 1.5.0):*
+- **Before or with the 1.5.0 rollout (Play Console and PROD, not code):**
+  - Fix the Data safety form and add a web account-deletion URL (H11, L64).
+  - Confirm the in-app product is Active, run one license-tester purchase and restore from the
+    internal track, and check Policy status for a Billing warning (M46).
+  - Delete one throwaway account on the 1.5.0 PROD build against PROD (H10).
+- **Reset the upload key** and treat the old keystore passwords as public (L77).
+- **Next app release:**
+  - Fix M45 before tightening the competition read rules (M39).
+  - Give `deleteAccount()` a client timeout above 120 s, and show the server's messages (H10, L65).
+  - Treat `not-found` from `updateFcmToken` as final (L76).
+  - Carry over a block from the "Miscellaneous" channel (L72, L26).
+  - Format ceremony dates in UTC (L73).
+- **Backend:** move other players' picks behind a callable before results (M30).
+
 *Added 10 Dec:*
 - **Upgrade Play Billing to 8.x (H7).** Release blocker: Play should refuse updates built with
-  7.1.1. Fix H5's stuck purchase state in the same change.
+  7.1.1. Fix H5's stuck purchase state in the same change. *Done in `d7fe528` (8.3.0); H5 is still
+  open.*
 - **Ship develop's backend (`126e141`) to PROD with `scripts/deploy-backend.mjs`.** Release
   blocker. The script deploys the rules before the functions and stops if the rules fail; never
   use `firebase deploy --only functions` (M24). This completes M23, H3, M5 and M24 on PROD and
-  opens the pre-login force-update gate there.
+  opens the pre-login force-update gate there. *Done: PROD runs `54ccd9b` since 10 Dec.*
 - **Fix the backend `deleteAccount` (H10, L65) and `updateFcmToken` (M38).** Release blocker for
   H10: move the cleanup to a retried `auth.user().onDelete` trigger or a collection-group query,
   set matching timeouts on server and client, throw when `deleteUser` fails, and refuse to
   re-create a profile whose Auth user is gone. M38 comes from develop's create branch, which PROD
   does not have yet, so ideally fix it in the same PROD deploy. The same check closes M44, L69 and
-  L71.
+  L71. *Done on PROD in `54ccd9b`, except the client timeout and message (H10).*
 - **Stop the back-stack crashes (M28, M41).** Pop only when the caller's entry is still on top,
   and route the leave's `onSuccess` through the same guard.
 - **Tighten the security rules (M39, M30, L58).** Competitions and participants readable only by
@@ -2475,7 +2899,14 @@ profile behind. Still open:
 
 ### Note on the force-update gate (merged from develop)
 
-**Status (10 Dec 2026, `39005f8`):** changed. develop has the public-read rule for
+**Status (10 Dec 2026, release 1.5.0, `d7fe528`):** fixed on PROD by reading. `54ccd9b` has
+`match /config/appVersions { allow read: if true; }` (`firestore.rules:193-196`), so the pre-login
+listener is no longer denied. On 10 Dec PROD had no `config/appVersions` document (an unauthenticated
+REST read returned 404), so the gate fails open and 1.5.0 is not blocked. The live PROD check below
+has not been repeated, the `PERMISSION_DENIED` re-attach is untested, and L56 is open. Force update
+waits until both new builds (Android 1.5.0 and iOS) are live. Area A.
+
+**Earlier status (10 Dec 2026, `39005f8`):** changed. develop has the public-read rule for
 `config/appVersions`, and DEV was checked end to end on 9 Dec (below). PROD still allows only
 authenticated reads of `config/*`, so the pre-login gate is still denied on PROD until develop's
 rules are deployed. The `PERMISSION_DENIED` re-attach path is still untested, and other listener
