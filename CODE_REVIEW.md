@@ -135,6 +135,40 @@ Checks by the orchestrator:
     (`ceremonyYear`, `displayOrder`), `ceremonyVotes` (`ceremonyKey`, `odUserId`), and the `odUserId`
     overrides on `participants` and `votes` (collection and collection group).
   - `config/appVersions` does not exist, so the update gate fails open.
+  - `config/features` has `requiresPaymentForCompetitions: false` (last updated 9 Jan 2026), so the
+    paywall is off.
+- **Play Console (10 Dec, read as the owner of the `aamsco-apps` developer account):**
+  - Version codes used: 5, 7, 8, 9, 15, 16, 17 and 18, so 19 was free and the AAB was not rebuilt.
+  - Tracks before this release:
+    - production was live on 15 (1.1.2), released 16 Feb 2026, not on 1.4.0;
+    - production also held 17 (1.2.0), prepared 28 Feb and never sent for review;
+    - internal testing has 18 (1.4.0), and closed testing (Alpha) has 7 (1.0.5).
+  - Managed publishing is on: an approved release goes live only when someone publishes it.
+  - Policy status lists one issue, "App must use Google Play Billing Library version 8.0.0 or
+    later", enforced 31 Aug 2026, under "App updates with these issues will be rejected" (H7).
+  - One-time products: the list is empty, so `com.awardswithfriends.competitions` is not in the
+    Console (M46).
+  - App content: nothing needs attention. Data safety still says "App doesn't collect or share data"
+    and "Data isn't encrypted", last edited 8 Feb 2026 (H11). Not changed.
+  - The developer account must declare its trader status by 1 Feb 2027.
+- **The production release (10 Dec):** with the user's OK, 19 (1.5.0) replaces the unsent 17 (1.2.0).
+  - Play accepted the AAB (sha256 `a45778b5…`), which confirms the upload key: 19 (1.5.0), API 30+,
+    target SDK 36, release name "19 (1.5.0)".
+  - Release notes, en-AU, the listing's only language (344 characters):
+    ```
+    • Past ceremonies are now grouped by year
+    • Delete your account from the Profile screen
+    • Turn on notifications from your Profile, and see them as pop-up banners
+    • Tapping a notification opens its ceremony
+    • Fixes for signing out, and for competitions that never finished loading
+    • If an important update is available, the app will let you know
+    ```
+  - Preview and confirm: no errors and one warning, "This App Bundle contains native code, and
+    you've not uploaded debug symbols. We recommend you upload a symbol file to make your crashes
+    and ANRs easier to analyze and debug." Supported devices are unchanged (none lost). Rollout is
+    100%, in all targeted countries.
+  - Saved. Publishing overview lists "19 (1.5.0) Start full rollout" under "Changes not yet
+    submitted for review". It has not been sent for review.
 
 Results:
 - **Fixed:**
@@ -158,16 +192,26 @@ Results:
   | D | 30 | 9 | 14 | 0 | 0 |
 
 **Release blockers:** none in the code at `d7fe528`. H7 blocked `c4958cb` and is fixed. The crash
-paths found (M28, M41, M3, L75, L78) all exist in the live 1.4.0 or need malformed data.
+paths found (M28, M41, M3, L75, L78) all exist in the live production build or need malformed
+data. Production runs 1.1.2 (15), built from `ec7e8f7`; 1.4.0 only reached internal testing. At
+`ec7e8f7`:
+- `currentUserId` throws the same way (M3);
+- `leaveCompetition` calls `onSuccess` from `viewModelScope`, and NavGraph pops with bare
+  `removeLastOrNull()` on navigation3 1.0.0 (M28, M41);
+- the nominee list is keyed by `it.id` (L75);
+- `CompetitionViewModel` falls back to `ceremonyId` when `ceremonyYear` is empty (L78).
 
 **Before or with the rollout** (not code):
-1. **H11:** correct the Data safety form and add a web account-deletion URL in Play Console.
+1. **H11:** correct the Data safety form and add a web account-deletion URL in Play Console. The form
+   was still unchanged on 10 Dec.
 2. **M46:**
-   - check that the product is Active;
-   - run one license-tester purchase and restore from the internal track;
-   - check that Policy status shows no Billing warning.
+   - create the one-time product, since none exists, before `requiresPaymentForCompetitions` is
+     turned on (it is off on PROD, so nobody is blocked today);
+   - then run one license-tester purchase and restore from the internal track;
+   - after 19 is approved, check that the Billing 8 issue has left Policy status.
 3. **H10:** delete one throwaway account on the PROD build against PROD. Only the user can run this,
    because the release session creates no accounts on PROD.
+4. **Trader status:** declare it for the developer account by 1 Feb 2027 (Play Console Home).
 
 **Not blocking:** L77 (the keystore passwords are in the public repo's history; reset the upload
 key).
@@ -645,6 +689,9 @@ its status. The entitlement and acknowledgement rules moved, unchanged, into `Bi
 with 15 tests. An Opus review of the commit found the behaviour unchanged (bytecode compared), that
 `setProductDetails` still fills the default offer token, and that no keep rule is needed (the AAR
 ships its own). Areas C and D. The device results and the purchase check still to do are in M46.
+Play Console confirms the need (10 Dec): Policy status lists "App must use Google Play Billing Library
+version 8.0.0 or later", enforced 31 Aug 2026, under "App updates with these issues will be
+rejected". The unsent 17 (1.2.0) would have been rejected; 19 (1.5.0) replaces it.
 
 **Earlier status (10 Dec 2026, `39005f8`):** still holds, and now blocks releases. `billing = "7.1.1"`.
 Google's deprecation FAQ (read 10 Dec 2026) gives version 7 an update deadline of 31 Aug 2026,
@@ -754,7 +801,10 @@ Play's policy requires.
 #### H11. Play's Data safety answers may not match what the app collects, and there is no web deletion URL
 **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area D. Severity: High (Play policy). The fix is in Play Console and
 on the website, not in the app. Confirmed: the public Play listing's Data safety section (read
-10 Dec) says "No data collected" and "No data shared with third parties".
+10 Dec) says "No data collected" and "No data shared with third parties". In Play Console (App
+content, Actioned, read 10 Dec) the declaration says "App doesn't collect or share data" and "Data
+isn't encrypted", last edited 8 Feb 2026. Nothing is listed under Need attention. The release
+session did not change it, and 19 (1.5.0) is saved but not yet sent for review.
 - `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
   `CloudFunctionsDataSource.kt:12-102`; `landing-page/privacy.html:141`; L64.
 - **What**: the app sends the following off the device, to Firebase acting for the developer:
@@ -1973,6 +2023,11 @@ review and the orchestrator's device run.
     (`PRODUCT_NOT_FOUND`). The 7.1.1 build also returns none, so the upgrade did not cause this.
   - Likely causes (inferred): Play does not recognise a sideloaded build, or the product is not Active
     in Play Console.
+  - **Play Console, read 10 Dec:** the One-time products list for the app is empty ("No results").
+    The product is not in the Console, which explains `PRODUCT_NOT_FOUND` on any build. Inferred,
+    not checked: the owned purchase the device found dates from when the product existed.
+  - PROD's `config/features` has `requiresPaymentForCompetitions: false`, so no user is blocked
+    today. Create the product before turning the paywall on.
   - The purchase sheet could not be opened. There are no product details, and an account that owns
     the product never sees the paywall.
 - **What is untested on 8.3.0**: loading product details, opening the purchase sheet, a purchase and
@@ -1982,7 +2037,7 @@ review and the orchestrator's device run.
   - That would keep Create and Join locked for new users whenever `requiresPaymentForCompetitions`
     is true.
 - **Check before or right after rollout**:
-  - In Play Console, confirm the one-time product is Active.
+  - In Play Console, create the one-time product (none exists) and make it Active.
   - Add a test account under Settings, License testing, install from the internal testing track, and
     run one test purchase and one restore.
   - Confirm that Policy status shows no Billing Library warning for the new build.
@@ -2815,9 +2870,13 @@ review and the orchestrator's device run.
 *Added 10 Dec (release 1.5.0):*
 - **Before or with the 1.5.0 rollout (Play Console and PROD, not code):**
   - Fix the Data safety form and add a web account-deletion URL (H11, L64).
-  - Confirm the in-app product is Active, run one license-tester purchase and restore from the
-    internal track, and check Policy status for a Billing warning (M46).
+  - Create the in-app product (the Console has none) before the paywall is turned on, run one
+    license-tester purchase and restore from the internal track, and check that the Billing 8
+    issue leaves Policy status once 19 is approved (M46, H7).
   - Delete one throwaway account on the 1.5.0 PROD build against PROD (H10).
+  - Send 19 (1.5.0) for review from Publishing overview; it is saved there, not sent. Managed
+    publishing is on, so publish it once approved.
+  - Declare the developer account's trader status by 1 Feb 2027.
 - **Reset the upload key** and treat the old keystore passwords as public (L77).
 - **Next app release:**
   - Fix M45 before tightening the competition read rules (M39).
