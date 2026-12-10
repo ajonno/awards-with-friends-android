@@ -171,7 +171,10 @@ Checks by the orchestrator:
     full rollout" under "Changes in review"; Play's quick checks were still running ("Changes will
     be sent for review as soon as checks complete successfully").
   - Approved on 10 Dec: Publishing overview lists "19 (1.5.0) Start full rollout" under "Changes ready
-    to publish" ("Publish 1 change"). Not published yet; managed publishing needs someone to publish it.
+    to publish" ("Publish 1 change").
+  - Published on 10 Dec with the user's OK, after checking that PROD has all ten callables the app uses
+    (all ACTIVE). The production track shows 19 (1.5.0) "Available on Google Play", released Dec 10 9:34 PM,
+    in 178 countries / regions, full rollout.
 
 Results:
 - **Fixed:**
