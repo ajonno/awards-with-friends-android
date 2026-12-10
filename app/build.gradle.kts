@@ -25,8 +25,8 @@ android {
         applicationId = "com.aamsco.awardswithfriends"
         minSdk = 30
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.4.0"
+        versionCode = 19
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
