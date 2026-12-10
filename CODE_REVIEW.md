@@ -112,15 +112,24 @@ Checks by the orchestrator:
   - Billing 8.3.0 in the manifest; the permissions are unchanged.
   - `lintProdRelease`: 0 errors, 70 warnings.
 - **Samsung, against PROD, signed in with a Google account that owns the product:** the minified
-  prodRelease APK, re-signed with the debug key so it installs over the debug build.
-  - Cold launch takes 1.2 s.
-  - Ceremonies are grouped by year ("This season 2027", "Previous seasons 2026").
-  - Competitions, the leaderboard and Profile work (Version 1.5.0, Build 19, Delete Account shown).
-  - Sign-out, then Google sign-in through Credential Manager, works, and the FCM token reaches PROD.
+  prodRelease APK, re-signed with the debug key so it installs over the debug build. The walk-through
+  ran first on the 7.1.1 build from `c4958cb`, then again on the 8.3.0 build from `d7fe528`, which
+  comes from the same R8 run as the uploaded AAB.
+  - On the 8.3.0 build:
+    - A cold launch takes 0.54 s; on 7.1.1 it took 1.2 s.
+    - Ceremonies are grouped by year ("This season 2027", "Previous seasons 2026" expands).
+    - A ceremony and a category sheet load, with nominees and posters.
+    - Competitions load, and so do a leaderboard and the user's own picks.
+    - Profile shows Version 1.5.0, Build 19 and Delete Account.
+    - Sign-out and then Google sign-in through Credential Manager work, and the FCM token reaches
+      PROD.
+    - No crash was logged.
   - Billing, on both 8.3.0 and 7.1.1: set-up and restore work, but the product query returns
     nothing (M46).
   - Also seen: M25's "Unknown Event", L66's blank Profile name, and M42's `PERMISSION_DENIED` log
     after sign-out.
+- **Play listing (public, read 10 Dec):** the Data safety section says "No data collected" and
+  "No data shared with third parties" (H11).
 - **PROD, read-only:**
   - The Firestore indexes the app and `deleteAccount` need are READY: categories
     (`ceremonyYear`, `displayOrder`), `ceremonyVotes` (`ceremonyKey`, `odUserId`), and the `odUserId`
@@ -744,8 +753,8 @@ Play's policy requires.
 
 #### H11. Play's Data safety answers may not match what the app collects, and there is no web deletion URL
 **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new. Area D. Severity: High (Play policy). The fix is in Play Console and
-on the website, not in the app. The entry assumes the form says "No data collected"; the release
-session checks the form in Play Console.
+on the website, not in the app. Confirmed: the public Play listing's Data safety section (read
+10 Dec) says "No data collected" and "No data shared with third parties".
 - `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
   `CloudFunctionsDataSource.kt:12-102`; `landing-page/privacy.html:141`; L64.
 - **What**: the app sends the following off the device, to Firebase acting for the developer:
@@ -2201,15 +2210,17 @@ review and the orchestrator's device run.
   (in one the relaunch restored saved state, so the launch intent was correctly ignored).
   `MainActivity.kt:132-134`. After a reboot the task's original intent is delivered again without
   saved state. Fix: ignore extras when `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` is set.
-- **L26** — **Earlier status (10 Dec 2026, `39005f8`):** still holds. Startup deletes only
+- **L26** — **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds, and matters more than written: 1.4.0's
+  background pushes used FCM's "Miscellaneous" fallback channel, which 1.5.0 neither reads nor deletes
+  (L72). Area A.
+  **Earlier status (10 Dec 2026, `39005f8`):** still holds. Startup deletes only
   `competition_updates`; FCM's fallback channel stays. Cites: `AwardsWithFriendsApp.kt:25-42`.
   *As found (9 Dec, evening):* Upgraded installs keep FCM's fallback "Miscellaneous" channel from earlier background
   pushes. `AwardsWithFriendsApp.kt:25-34`. Fix: delete it in `createNotificationChannels()`
   (channel id inferred: `fcm_fallback_notification_channel`).
-  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds, and matters more than written: 1.4.0's
-    background pushes used FCM's "Miscellaneous" fallback channel, which 1.5.0 neither reads nor deletes
-    (L72). Area A.
-- **L27** — **Earlier status (10 Dec 2026, `39005f8`):** partly fixed. Write side fixed in `960f648`: the
+- **L27** — **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds (partly fixed). Two more mapping traps are in
+  L79. Area B.
+  **Earlier status (10 Dec 2026, `39005f8`):** partly fixed. Write side fixed in `960f648`: the
   profile write uses `photoUrl` (it wrote `photoURL` before). Read side still holds:
   `Participant.photoURL` and `User.photoURL` are always null, because the backend writes `photoUrl`
   and Firestore's mapper is case-sensitive. Nothing visible breaks today (no Android or iOS screen
@@ -2227,8 +2238,6 @@ review and the orchestrator's device run.
   every snapshot logs "No setter/field" warnings (inferred). Note for M11: nothing writes
   `participantIds`, so `whereArrayContains("participantIds", uid)` would return nothing; batch
   `whereIn(documentId, ≤30)` instead.
-  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** still holds (partly fixed). Two more mapping traps are in
-    L79. Area B.
 - **L28** — **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
   `LeaderboardScreen.kt:253-261, 302-323`, `LeaderboardViewModel.kt:92`,
   `FirestoreDataSource.kt:189-194`.
@@ -2244,7 +2253,9 @@ review and the orchestrator's device run.
   `collectAsState` instead of `collectAsStateWithLifecycle` (`LeaderboardScreen.kt:41`,
   `CompetitionDetailScreen.kt:41`, `CategoryDetailScreen.kt:51`); deprecated `Icons.Default.Logout`
   (`CompetitionDetailScreen.kt:373`).
-- **L30** — **Earlier status (10 Dec 2026, `39005f8`):** still holds. The legacy subcollection reads still
+- **L30** — **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** worse. A competition with no `ceremonyYear` and a blank
+  `ceremonyId` crashes the app when opened (L78). Area B.
+  **Earlier status (10 Dec 2026, `39005f8`):** still holds. The legacy subcollection reads still
   have no matching rule (only `match /ceremonies/{year}`), and `createCompetition` now always writes
   `ceremonyYear` and `event`. `categoriesFlowByCeremonyId` is still called from
   `CompetitionViewModel`. Cites: `FirestoreDataSource.kt:140-160`, `CeremonyRepository.kt:49-58`,
@@ -2253,8 +2264,6 @@ review and the orchestrator's device run.
   *As found (9 Dec, evening):* The legacy `ceremonies/{id}/categories` and `nominees` reads are denied by the rules
   (`FirestoreDataSource.kt:127-146`; only `match /ceremonies/{year}` exists). Every
   backend-created competition has `ceremonyYear`, so the path is dead. Delete it.
-  - **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** worse. A competition with no `ceremonyYear` and a blank
-    `ceremonyId` crashes the app when opened (L78). Area B.
 - **L31** — **Status (10 Dec 2026, `39005f8`):** still holds (B); worse than written (C). Categories
   with a null `event` show in every ceremony of the year, and the server matches competitions to
   `category.event` strictly, so a vote on one fails with "not in any open competitions" unless the
