@@ -167,8 +167,9 @@ Checks by the orchestrator:
     you've not uploaded debug symbols. We recommend you upload a symbol file to make your crashes
     and ANRs easier to analyze and debug." Supported devices are unchanged (none lost). Rollout is
     100%, in all targeted countries.
-  - Saved. Publishing overview lists "19 (1.5.0) Start full rollout" under "Changes not yet
-    submitted for review". It has not been sent for review.
+  - Saved, then sent for review by the user on 10 Dec. Publishing overview lists "19 (1.5.0) Start
+    full rollout" under "Changes in review"; Play's quick checks were still running ("Changes will
+    be sent for review as soon as checks complete successfully").
 
 Results:
 - **Fixed:**
@@ -804,7 +805,7 @@ on the website, not in the app. Confirmed: the public Play listing's Data safety
 10 Dec) says "No data collected" and "No data shared with third parties". In Play Console (App
 content, Actioned, read 10 Dec) the declaration says "App doesn't collect or share data" and "Data
 isn't encrypted", last edited 8 Feb 2026. Nothing is listed under Need attention. The release
-session did not change it, and 19 (1.5.0) is saved but not yet sent for review.
+session did not change it. 19 (1.5.0) went to review on 10 Dec with the form as it is.
 - `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
   `CloudFunctionsDataSource.kt:12-102`; `landing-page/privacy.html:141`; L64.
 - **What**: the app sends the following off the device, to Firebase acting for the developer:
@@ -2874,8 +2875,8 @@ review and the orchestrator's device run.
     license-tester purchase and restore from the internal track, and check that the Billing 8
     issue leaves Policy status once 19 is approved (M46, H7).
   - Delete one throwaway account on the 1.5.0 PROD build against PROD (H10).
-  - Send 19 (1.5.0) for review from Publishing overview; it is saved there, not sent. Managed
-    publishing is on, so publish it once approved.
+  - 19 (1.5.0) was sent for review on 10 Dec. Managed publishing is on, so publish it from
+    Publishing overview once approved.
   - Declare the developer account's trader status by 1 Feb 2027.
 - **Reset the upload key** and treat the old keystore passwords as public (L77).
 - **Next app release:**
