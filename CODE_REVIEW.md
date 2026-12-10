@@ -810,7 +810,9 @@ isn't encrypted", last edited 8 Feb 2026. Nothing is listed under Need attention
 session did not change it. 19 (1.5.0) went to review on 10 Dec with the form as it is.
 Drafts (10 Dec): the form's answers are in `docs/play-data-safety.md`. They were entered in Play Console and saved
 on 10 Dec, with the user's OK. Publishing overview lists "Data safety: Complete Data safety questionnaire" under
-"Changes not yet submitted for review". It is not sent for review yet.
+"Changes not yet submitted for review". The user OK'd sending it, and it was sent on 10 Dec: it is now under
+"Changes in review" (Play's confirmation: reviews are typically completed within 7 days). The public listing says
+"No data collected" until it is approved.
 A deletion page, `landing-page/delete-account.html`, is on `feature/account-deletion-page` (`ab9413e`)
 in the web repo, deployed on 10 Dec to `https://awardswithfriends-landing.web.app/delete-account.html` (Firebase
 Hosting target `landing`). Merged into the web repo's `develop` on 10 Dec (fast-forward to `7213804`) and pushed.
