@@ -811,7 +811,8 @@ A deletion page, `landing-page/delete-account.html`, is on `feature/account-dele
 in the web repo, deployed on 10 Dec to `https://awardswithfriends-landing.web.app/delete-account.html` (Firebase
 Hosting target `landing`; not merged into `develop` or pushed).
 `awardswithfriends.com` is no longer registered, so mail to `support@awardswithfriends.com` can't be
-delivered. The page gives the Play listing's contact address instead.
+delivered. The user chose to stay on the Firebase address: the deletion page, homepage and privacy
+policy all give the Play listing's contact address, `techsupport@aamscoapps.com` (`7213804`, deployed 10 Dec).
 - `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
   `CloudFunctionsDataSource.kt:12-102`; `landing-page/privacy.html:141`; L64.
 - **What**: the app sends the following off the device, to Firebase acting for the developer:

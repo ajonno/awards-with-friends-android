@@ -98,11 +98,11 @@ Leave everything else unticked:
 
 1. **Deletion page:** deployed on 10 Dec from `feature/account-deletion-page` in
    `~/src-react/awardswithfriends`. The URL above loads.
-2. **Pick the support email.** `awardswithfriends.com` is no longer registered (the .com registry
+2. **Support email (done).** `awardswithfriends.com` is no longer registered (the .com registry
    returns "No match"), so mail to `support@awardswithfriends.com` can't be delivered.
    - The draft page uses `techsupport@aamscoapps.com`, the contact already on the Play listing.
-   - If you register the domain again and set up its mail, change the page back.
-   - The privacy policy and homepage still give the old address.
+   - The homepage and privacy policy now give it too (deployed 10 Dec). The site stays on the
+     Firebase address.
 3. **Handle emailed requests.** In-app deletion is automatic. A request by email needs someone to
    run the same cleanup as `deleteAccount` for that user. The backend has no admin tool for this
    yet. Deleting the user in the Firebase console removes only the sign-in, not their data.
