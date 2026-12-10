@@ -19,6 +19,8 @@ data class CeremoniesUiState(
     val eventTypes: Map<String, EventTypeData> = emptyMap(), // eventId -> EventTypeData
     val fetchedCategoryCounts: Map<String, Int> = emptyMap(), // ceremonyId -> count (for ceremonies with null categoryCount)
     val selectedEvent: String? = null,
+    /** Earlier years the user has opened. Survives going into a ceremony and back; empty on launch. */
+    val expandedYears: Set<Int> = emptySet(),
     val isLoading: Boolean = true,
     val error: String? = null
 )
@@ -108,6 +110,11 @@ class CeremoniesViewModel @Inject constructor(
 
     fun setEventFilter(event: String?) {
         _uiState.update { it.copy(selectedEvent = event) }
+    }
+
+    /** Opens an earlier year's group if it is closed, or closes it if it is open. */
+    fun toggleYear(year: Int) {
+        _uiState.update { it.copy(expandedYears = CeremonyYearGrouping.toggled(it.expandedYears, year)) }
     }
 
     fun clearError() {
