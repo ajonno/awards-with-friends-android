@@ -188,6 +188,7 @@ Results:
   - M37, M39 and M40 have corrections.
   - L30 is worse (L78), and L26 matters more (L72).
 - **New:** H11, M45, M46 and L72-L79.
+- **New after 1.5.0 went live:** H12 (Google sign-in failed in Play builds), fixed in Firebase on 10 Dec.
 - **Per-area counts:**
 
   | Area | Still holds | Partly fixed | Fixed | Changed | Worse |
@@ -852,6 +853,28 @@ policy all give the Play listing's contact address, `techsupport@aamscoapps.com`
 
   Publish a deletion-request page and enter its URL. Update the privacy policy's "Your Rights" to
   describe in-app deletion and any data that is kept (L64).
+
+#### H12. Google sign-in failed in every Play build: Play's signing key was not registered in Firebase
+**Status (10 Dec 2026, after 1.5.0 went live):** fixed the same day, in Firebase only; no app change. Found by the
+user on the live 1.5.0 from Play: "Continue with Google" showed "During begin sign in, failure response from one
+tap: 10: [28444] Developer console is not set up correctly" (`DEVELOPER_ERROR`). Severity: High (one of the two
+sign-in methods did not work for anyone installing from Play). Email sign-in was not affected.
+- `AuthRepository.kt:67-69, 243-248` (`GetGoogleIdOption` with `default_web_client_id`); PROD Firebase Android app
+  `1:248518151572:android:52cdd4c92546bb02c25381`.
+- **What**: Google checks the app's package name and signing certificate against the Android OAuth clients in the
+  Firebase project. The Play install is signed by Play's app-signing key (SHA-1 `BD:F8:3C:D8:…:76:A8`, read from
+  the installed APK). PROD Firebase had only two SHA-1s: `08:2F:…:36:10` (the debug key on the build Mac) and
+  `5D:ED:…:76:19` (not matched to any key found). The upload key (`CC:84:BE:94:…:46:5A`) was missing too. Google
+  sign-in therefore worked in Android Studio builds but not from Play. 1.1.2 (`ec7e8f7`) uses the same sign-in
+  code and Play's app-signing key does not change between releases, so it has most likely failed on Play since
+  launch.
+- **Fix (done 10 Dec, with the user's OK)**: added the app-signing and upload SHA-1s to the PROD Firebase Android
+  app (`firebase apps:android:sha:create`). Firebase created an Android OAuth client for each; the config served
+  by `firebase apps:android:sdkconfig` lists all four. The user then signed in with Google on the Play build. The
+  repo's `app/src/prod/google-services.json` does not need these clients (the app only reads the web client ID),
+  so it was not changed.
+- **Prevent**: when the upload key is reset (L77), register the new upload key's SHA-1 in PROD Firebase too. Play's
+  app-signing SHA-1 is in Play Console, Test and release → App integrity.
 
 ### Medium
 
