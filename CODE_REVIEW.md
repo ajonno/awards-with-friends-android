@@ -809,7 +809,7 @@ session did not change it. 19 (1.5.0) went to review on 10 Dec with the form as 
 Drafts (10 Dec): the form's answers are in `docs/play-data-safety.md` (not entered in Play Console).
 A deletion page, `landing-page/delete-account.html`, is on `feature/account-deletion-page` (`ab9413e`)
 in the web repo, deployed on 10 Dec to `https://awardswithfriends-landing.web.app/delete-account.html` (Firebase
-Hosting target `landing`; not merged into `develop` or pushed).
+Hosting target `landing`). Merged into the web repo's `develop` locally on 10 Dec (fast-forward to `7213804`), not pushed.
 `awardswithfriends.com` is no longer registered, so mail to `support@awardswithfriends.com` can't be
 delivered. The user chose to stay on the Firebase address: the deletion page, homepage and privacy
 policy all give the Play listing's contact address, `techsupport@aamscoapps.com` (`7213804`, deployed 10 Dec).
