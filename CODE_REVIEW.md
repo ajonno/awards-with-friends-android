@@ -215,8 +215,8 @@ data. Production runs 1.1.2 (15), built from `ec7e8f7`; 1.4.0 only reached inter
      turned on (it is off on PROD, so nobody is blocked today);
    - then run one license-tester purchase and restore from the internal track;
    - after 19 is approved, check that the Billing 8 issue has left Policy status.
-3. **H10:** delete one throwaway account on the PROD build against PROD. Only the user can run this,
-   because the release session creates no accounts on PROD.
+3. **H10:** done on 10 Dec. The user created a throwaway account in the live 1.5.0 app and deleted it from
+   Profile; every record was gone from PROD (see H10's status).
 4. **Trader status:** declare it for the developer account by 1 Feb 2027 (Play Console Home).
 
 **Not blocking:** L77 (the keystore passwords are in the public repo's history; reset the upload
@@ -764,6 +764,14 @@ C1 remains the proper fix.
   `authStateFlow` (H4).
 
 #### H10. Account deletion runs one long scan on the backend and will time out at PROD scale
+**PROD test (10 Dec 2026, live 1.5.0 from Play):** passed. The user created a throwaway email account on an
+Android phone, created a competition that a second account joined, and made a ceremony pick. Before deletion,
+PROD had the Auth account, `users/{uid}` with 1 push token, the competition with 2 participants and its
+`inviteCodes` doc, and 1 `ceremonyVotes` doc. After Profile → Delete Account, all of it was gone: no Auth
+account, no `users/{uid}`, the competition, both participants and the invite code deleted, no participant
+records, votes or ceremony votes left. The function logged each step with no errors and took about 1.6 s
+(3.8 s including a cold start). Not covered: removing the user from a competition someone else owns.
+
 **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. The release-blocking part is fixed on PROD.
 `deleteAccount` at `54ccd9b` (`users.ts:369-477`) no longer scans the collection: three indexed
 lookups (`:401-404`, `:409-412`, `:429-432`), 10 at a time, idempotent and resumable, with an index
@@ -2890,7 +2898,7 @@ review and the orchestrator's device run.
   - Create the in-app product (the Console has none) before the paywall is turned on, run one
     license-tester purchase and restore from the internal track, and check that the Billing 8
     issue leaves Policy status once 19 is approved (M46, H7).
-  - Delete one throwaway account on the 1.5.0 PROD build against PROD (H10).
+  - Delete one throwaway account on the 1.5.0 PROD build against PROD (H10). *Done on 10 Dec.*
   - 19 (1.5.0) was sent for review on 10 Dec. Managed publishing is on, so publish it from
     Publishing overview once approved.
   - Declare the developer account's trader status by 1 Feb 2027.
