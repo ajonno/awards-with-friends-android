@@ -96,8 +96,8 @@ Leave everything else unticked:
 
 ## Before you enter these
 
-1. **Deploy the deletion page.** It is drafted on `feature/account-deletion-page` in
-   `~/src-react/awardswithfriends`. Play checks that the URL loads.
+1. **Deletion page:** deployed on 10 Dec from `feature/account-deletion-page` in
+   `~/src-react/awardswithfriends`. The URL above loads.
 2. **Pick the support email.** `awardswithfriends.com` is no longer registered (the .com registry
    returns "No match"), so mail to `support@awardswithfriends.com` can't be delivered.
    - The draft page uses `techsupport@aamscoapps.com`, the contact already on the Play listing.

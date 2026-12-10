@@ -806,9 +806,10 @@ on the website, not in the app. Confirmed: the public Play listing's Data safety
 content, Actioned, read 10 Dec) the declaration says "App doesn't collect or share data" and "Data
 isn't encrypted", last edited 8 Feb 2026. Nothing is listed under Need attention. The release
 session did not change it. 19 (1.5.0) went to review on 10 Dec with the form as it is.
-Drafts (10 Dec, not entered or deployed): the form's answers are in `docs/play-data-safety.md`.
+Drafts (10 Dec): the form's answers are in `docs/play-data-safety.md` (not entered in Play Console).
 A deletion page, `landing-page/delete-account.html`, is on `feature/account-deletion-page` (`ab9413e`)
-in the web repo, for `https://awardswithfriends-landing.web.app/delete-account.html`.
+in the web repo, deployed on 10 Dec to `https://awardswithfriends-landing.web.app/delete-account.html` (Firebase
+Hosting target `landing`; not merged into `develop` or pushed).
 `awardswithfriends.com` is no longer registered, so mail to `support@awardswithfriends.com` can't be
 delivered. The page gives the Play listing's contact address instead.
 - `AuthRepository.kt:100-112, 218-235`, `UserProfileFields.kt:44-47`, `PushTokenManager.kt:68-69`,
