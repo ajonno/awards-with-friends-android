@@ -8,7 +8,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,16 +19,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.AsyncImage
 import com.aamsco.awardswithfriends.data.model.Category
 import com.aamsco.awardswithfriends.data.model.Nominee
 import com.aamsco.awardswithfriends.data.model.Vote
@@ -426,9 +425,17 @@ private fun CategoryBottomSheet(
     val votingEnabled = isVotingEnabled(category, canVote)
     val context = LocalContext.current
 
+    // One tap handler for the life of the sheet, reading the latest pick, so tiles can skip
+    // recomposition when only another tile's state changed.
+    val currentPick by rememberUpdatedState(pick)
+    val currentTapsEnabled by rememberUpdatedState(areTapsEnabled(category, canVote, isVoting))
+    val onTapNominee: (String) -> Unit = remember {
+        { nomineeId -> draftId = currentPick.onTap(nomineeId, currentTapsEnabled).draftId }
+    }
+
     var showDiscardDialog by remember { mutableStateOf(false) }
     val requestDismiss: () -> Unit = {
-        if (pick.hasChanges) {
+        if (pick.needsDiscardConfirmation(votingEnabled)) {
             showDiscardDialog = true
         } else {
             onDismiss()
@@ -465,9 +472,7 @@ private fun CategoryBottomSheet(
             pick = pick,
             canVote = canVote,
             isVoting = isVoting,
-            onTapNominee = { nomineeId ->
-                draftId = pick.onTap(nomineeId, votingEnabled).draftId
-            },
+            onTapNominee = onTapNominee,
             onDone = requestDismiss,
             onNavigateToCompetitions = onNavigateToCompetitions,
             onSubmit = { pick.selectedId?.let(onSubmitVote) },
@@ -487,6 +492,27 @@ internal fun isVotingEnabled(category: Category, canVote: Boolean): Boolean =
     !category.isVotingLocked && !category.hasWinner && canVote
 
 /**
+ * Taps change the pick only while voting is open and no vote is in flight, so the sheet never
+ * shows a pick as removed or reverted while that pick is being stored.
+ */
+internal fun areTapsEnabled(category: Category, canVote: Boolean, isVoting: Boolean): Boolean =
+    isVotingEnabled(category, canVote) && !isVoting
+
+/**
+ * Grid keys for the nominees. Prefixed so they can never equal a section key, and made unique
+ * by position when ids are blank or repeated (a repeated key crashes a lazy grid, L75).
+ */
+internal fun nomineeGridKeys(nominees: List<Nominee>): List<String> {
+    val ids = nominees.map { it.id }
+    val idsUsable = ids.none { it.isBlank() } && ids.toSet().size == ids.size
+    return if (idsUsable) {
+        ids.map { "nominee:$it" }
+    } else {
+        ids.mapIndexed { index, id -> "nominee:$index:$id" }
+    }
+}
+
+/**
  * The category sheet's content: header, status cards, the nominee poster grid and the submit
  * button. Separate from the modal sheet so it can be rendered and tested on its own.
  */
@@ -504,9 +530,12 @@ internal fun CategorySheetContent(
     modifier: Modifier = Modifier
 ) {
     val votingEnabled = isVotingEnabled(category, canVote)
+    val tapsEnabled = areTapsEnabled(category, canVote, isVoting)
     val displayedPickId = pick.displayedPickId(hasWinner = category.hasWinner, votingEnabled = votingEnabled)
     val showSubmitButton = !category.isVotingLocked && !category.hasWinner
     val peopleCategory = remember(category.name) { isPeopleCategory(category.name) }
+    val correctNomineeIds = remember(category) { category.resolvedCorrectNomineeIds.toSet() }
+    val nomineeKeys = remember(category.nominees) { nomineeGridKeys(category.nominees) }
     val sidePadding = NomineeGridMetrics.ContentPadding
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -522,7 +551,9 @@ internal fun CategorySheetContent(
                 text = category.name,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() }
             )
             TextButton(onClick = onDone) {
                 Text("Done")
@@ -546,7 +577,7 @@ internal fun CategorySheetContent(
         ) {
             // Status section
             if (category.isVotingLocked && !category.hasWinner) {
-                fullWidthItem(key = "locked") {
+                fullWidthItem(key = "section:locked") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -567,29 +598,30 @@ internal fun CategorySheetContent(
 
             // Winner section
             category.winner?.let { winner ->
-                fullWidthItem(key = "winner") {
-                    WinnerCard(winner = winner)
+                fullWidthItem(key = "section:winner") {
+                    WinnerCard(winner = winner, placeholderIsPerson = peopleCategory)
                 }
             }
 
             // Join competition prompt (no open competition and voting is still open)
             if (!canVote && !category.isVotingLocked && !category.hasWinner) {
-                fullWidthItem(key = "join") {
+                fullWidthItem(key = "section:join") {
                     JoinCompetitionCard(onNavigateToCompetitions = onNavigateToCompetitions)
                 }
             }
 
             // Nominees section header
-            fullWidthItem(key = "nominees-header") {
+            fullWidthItem(key = "section:nominees-header") {
                 Text(
                     text = if (votingEnabled) "Select your prediction" else "Nominees",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.semantics { heading() }
                 )
             }
 
             if (category.nominees.isEmpty()) {
-                fullWidthItem(key = "no-nominees") {
+                fullWidthItem(key = "section:no-nominees") {
                     Text(
                         text = "No nominees available",
                         style = MaterialTheme.typography.bodyMedium,
@@ -597,20 +629,21 @@ internal fun CategorySheetContent(
                     )
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = category.nominees,
-                    key = { it.id },
-                    contentType = { NOMINEE_CONTENT_TYPE }
-                ) { nominee ->
+                    key = { index, _ -> nomineeKeys[index] },
+                    contentType = { _, _ -> NOMINEE_CONTENT_TYPE }
+                ) { _, nominee ->
                     val trailerId = nominee.trailerYouTubeId
                     NomineePosterTile(
                         nominee = nominee,
                         isPicked = displayedPickId == nominee.id,
-                        isWinner = category.isCorrectNominee(nominee.id),
-                        tapEffect = pick.tapEffect(nominee.id, votingEnabled),
+                        isWinner = nominee.id in correctNomineeIds,
+                        tapEffect = pick.tapEffect(nominee.id, tapsEnabled),
                         placeholderIsPerson = peopleCategory,
                         onTap = { onTapNominee(nominee.id) },
-                        onPlayTrailer = trailerId?.let { id -> { onPlayTrailer(id) } }
+                        onPlayTrailer = trailerId?.let { id -> { onPlayTrailer(id) } },
+                        modifier = Modifier.testTag(nomineeTileTestTag(nominee.id))
                     )
                 }
             }
@@ -657,6 +690,7 @@ internal fun CategorySheetContent(
 }
 
 internal const val NOMINEE_GRID_TEST_TAG = "nomineePosterGrid"
+internal fun nomineeTileTestTag(nomineeId: String) = "nomineeTile:$nomineeId"
 private const val NOMINEE_CONTENT_TYPE = "nominee"
 
 private fun LazyGridScope.fullWidthItem(key: String, content: @Composable () -> Unit) {
@@ -664,9 +698,12 @@ private fun LazyGridScope.fullWidthItem(key: String, content: @Composable () -> 
 }
 
 @Composable
-private fun WinnerCard(winner: Nominee) {
+private fun WinnerCard(winner: Nominee, placeholderIsPerson: Boolean) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        // One accessibility node: "Winner -, <title>, <subtitle>".
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         colors = CardDefaults.cardColors(
             containerColor = Color(0xFFFFD700).copy(alpha = 0.1f)
         )
@@ -702,15 +739,16 @@ private fun WinnerCard(winner: Nominee) {
                 )
             }
 
-            if (winner.imageUrl.isNotEmpty()) {
+            if (winner.imageUrl.isNotBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                AsyncImage(
-                    model = winner.imageUrl,
-                    contentDescription = winner.title,
+                // Fixed size with the grid's placeholder, so a slow or failed load keeps the layout.
+                PosterImage(
+                    imageUrl = winner.imageUrl,
+                    placeholderIsPerson = placeholderIsPerson,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .heightIn(max = 200.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Fit
+                        .height(200.dp)
+                        .aspectRatio(NomineeGridMetrics.PosterAspectRatio)
                 )
             }
         }

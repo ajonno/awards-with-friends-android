@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -116,6 +118,8 @@ fun NomineePosterTile(
     val posterShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius)
     val tileShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius + 4.dp)
     val green = pickGreen()
+    // Two lines keep the grid tidy; at large font scales show the whole text instead.
+    val textMaxLines = if (LocalDensity.current.fontScale > 1.3f) Int.MAX_VALUE else 2
 
     val clickLabel = when (tapEffect) {
         PickTapEffect.SELECT -> NomineePosterA11y.ACTION_PICK
@@ -138,7 +142,9 @@ fun NomineePosterTile(
                 }
             )
             .semantics(mergeDescendants = true) {
-                selected = isPicked
+                // Only tiles that are picked or can be picked carry a selection state, so locked
+                // and decided tiles are not each read out as "Not selected".
+                if (isPicked || tapEffect != PickTapEffect.NONE) selected = isPicked
                 when {
                     isPicked -> stateDescription = NomineePosterA11y.STATE_SELECTED
                     isWinner -> stateDescription = NomineePosterA11y.STATE_WINNER
@@ -209,7 +215,7 @@ fun NomineePosterTile(
             text = nominee.title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            maxLines = textMaxLines,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -217,7 +223,7 @@ fun NomineePosterTile(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
+                maxLines = textMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -227,7 +233,9 @@ fun NomineePosterTile(
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
                 color = WinnerGold.copy(alpha = 0.2f),
-                shape = RoundedCornerShape(6.dp)
+                shape = RoundedCornerShape(6.dp),
+                // The tile's state already says "Winner"; don't read it twice.
+                modifier = Modifier.clearAndSetSemantics {}
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -259,7 +267,7 @@ fun NomineePosterTile(
  * default memory and disk caches.
  */
 @Composable
-private fun PosterImage(
+internal fun PosterImage(
     imageUrl: String,
     placeholderIsPerson: Boolean,
     shape: RoundedCornerShape,

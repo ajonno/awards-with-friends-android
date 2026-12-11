@@ -44,6 +44,12 @@ data class NomineePick(
     /** True when Submit would change the stored vote. */
     val hasChanges: Boolean get() = draftId != null
 
+    /**
+     * Whether leaving the sheet should ask before discarding the draft. Not once voting has
+     * closed: the draft is then hidden and cannot be submitted, so there is nothing to lose.
+     */
+    fun needsDiscardConfirmation(votingEnabled: Boolean): Boolean = hasChanges && votingEnabled
+
     fun tapEffect(nomineeId: String, votingEnabled: Boolean): PickTapEffect = when {
         !votingEnabled -> PickTapEffect.NONE
         nomineeId != selectedId -> PickTapEffect.SELECT

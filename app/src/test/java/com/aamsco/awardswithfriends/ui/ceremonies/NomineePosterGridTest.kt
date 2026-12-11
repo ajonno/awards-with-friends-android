@@ -35,6 +35,8 @@ import coil.decode.DataSource
 import coil.intercept.Interceptor
 import coil.request.ImageResult
 import coil.request.SuccessResult
+import coil.size.Dimension
+import coil.size.Size
 import com.aamsco.awardswithfriends.data.model.Category
 import com.aamsco.awardswithfriends.data.model.Nominee
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
@@ -101,6 +103,7 @@ class NomineePosterGridTest {
         category: Category,
         submittedId: String?,
         canVote: Boolean = true,
+        isVoting: Boolean = false,
         darkTheme: Boolean = false,
         initialDraft: String? = null,
         onPick: (NomineePick) -> Unit = {}
@@ -111,13 +114,13 @@ class NomineePosterGridTest {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     val pick = NomineePick(submittedId = submittedId, rawDraftId = draftId)
                     onPick(pick)
-                    val votingEnabled = isVotingEnabled(category, canVote)
+                    val tapsEnabled = areTapsEnabled(category, canVote, isVoting)
                     CategorySheetContent(
                         category = category,
                         pick = pick,
                         canVote = canVote,
-                        isVoting = false,
-                        onTapNominee = { id -> draftId = pick.onTap(id, votingEnabled).draftId },
+                        isVoting = isVoting,
+                        onTapNominee = { id -> draftId = pick.onTap(id, tapsEnabled).draftId },
                         onDone = {},
                         onNavigateToCompetitions = {},
                         onSubmit = {},
@@ -131,11 +134,10 @@ class NomineePosterGridTest {
     }
 
     private fun tile(title: String): androidx.compose.ui.test.SemanticsNodeInteraction {
+        val nominee = nominees.first { it.title == title }
         // Scroll the lazy grid so the tile exists before it is looked up.
-        nominees.find { it.title == title }?.let { nominee ->
-            composeRule.onNodeWithTag(NOMINEE_GRID_TEST_TAG).performScrollToKey(nominee.id)
-        }
-        return composeRule.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        composeRule.onNodeWithTag(NOMINEE_GRID_TEST_TAG).performScrollToKey("nominee:${nominee.id}")
+        return composeRule.onNodeWithTag(nomineeTileTestTag(nominee.id))
     }
 
     private fun clickLabel(title: String): String? =
@@ -221,6 +223,74 @@ class NomineePosterGridTest {
         setSheet(openCategory, submittedId = null)
         composeRule.onNodeWithContentDescriptionCompat(NomineePosterA11y.playTrailer("The Long Night"))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun voteInFlight_tapsDoNothing() {
+        var latest: NomineePick? = null
+        setSheet(openCategory, submittedId = null, isVoting = true, initialDraft = "n2", onPick = { latest = it })
+        assertTrue(isSelected("Paper Harbour"))
+        nominees.forEach { assertNull("${it.title} click", clickLabel(it.title)) }
+        tile("Paper Harbour").performClick()
+        tile("Glass Orchard").performClick()
+        assertEquals("n2", latest?.selectedId)
+    }
+
+    @Test
+    fun locked_unpickedTilesHaveNoSelectionState() {
+        setSheet(openCategory.copy(votingLocked = true), submittedId = "n2")
+        val node = tile("The Long Night").fetchSemanticsNode()
+        assertNull(node.config.getOrNull(SemanticsProperties.Selected))
+        assertNull(node.config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun sectionTitles_areHeadings() {
+        setSheet(openCategory, submittedId = null)
+        composeRule.onNodeWithText("Best Picture").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Select your prediction").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun nomineeIdsThatClashWithSectionsOrRepeat_doNotCrash() {
+        val awkward = Category(
+            id = "c",
+            name = "Best Picture",
+            winnerId = "winner",
+            votingLocked = true,
+            nominees = listOf(
+                Nominee(id = "winner", title = "Winner"),
+                Nominee(id = "locked", title = "Locked"),
+                Nominee(id = "dup", title = "Twin One"),
+                Nominee(id = "dup", title = "Twin Two"),
+                Nominee(id = "", title = "No Id")
+            )
+        )
+        setSheet(awkward, submittedId = null)
+        composeRule.onNodeWithText("Twin Two").assertExists()
+        composeRule.onNodeWithText("No Id").assertExists()
+    }
+
+    @Test
+    fun nomineeGridKeys_areUniqueAndNeverSectionKeys() {
+        val keys = nomineeGridKeys(nominees)
+        assertEquals(nominees.map { "nominee:${it.id}" }, keys)
+        val repeated = nomineeGridKeys(listOf(Nominee(id = "a"), Nominee(id = "a"), Nominee(id = "")))
+        assertEquals(3, repeated.toSet().size)
+        assertTrue(repeated.none { it.startsWith("section:") })
+    }
+
+    @Test
+    fun posters_areDecodedAtTileSize_notSourceSize() {
+        FakePosterInterceptor.requestedSizes.clear()
+        setSheet(openCategory, submittedId = null)
+        val tileWidthPx = tile("The Long Night").fetchSemanticsNode().size.width
+        val sizes = FakePosterInterceptor.requestedSizes.toList()
+        assertTrue("no image requests", sizes.isNotEmpty())
+        sizes.forEach { size ->
+            val width = (size.width as? Dimension.Pixels)?.px
+            assertTrue("width not bounded: $size", width != null && width <= tileWidthPx)
+        }
     }
 
     // --- Colours, on rendered pixels ---
@@ -335,7 +405,13 @@ private class FakePosterInterceptor(private val context: Application) : Intercep
         0xFF10B981.toInt() to 0xFF064E3B.toInt()
     )
 
+    companion object {
+        /** The size Coil asked for on each request, to check posters are decoded at tile size. */
+        val requestedSizes = java.util.Collections.synchronizedList(mutableListOf<Size>())
+    }
+
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        requestedSizes += chain.size
         val key = chain.request.data.toString()
         val (top, bottom) = colours[(key.hashCode() and 0x7fffffff) % colours.size]
         val bitmap = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)

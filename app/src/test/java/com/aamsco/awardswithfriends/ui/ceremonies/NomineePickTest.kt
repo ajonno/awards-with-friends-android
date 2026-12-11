@@ -199,4 +199,24 @@ class NomineePickTest {
         assertEquals("s", NomineePick("s").displayedPickId(false, true))
         assertNull(NomineePick(null).displayedPickId(false, true))
     }
+
+    // --- Leaving the sheet ---
+
+    @Test
+    fun `leaving asks before discarding a draft while voting is open`() {
+        val draft = NomineePick(submittedId = "s").onTap("n", open)
+        assertTrue(draft.needsDiscardConfirmation(votingEnabled = true))
+    }
+
+    @Test
+    fun `leaving does not ask once voting has closed, as the draft is hidden`() {
+        val draft = NomineePick(submittedId = null).onTap("a", open)
+        assertFalse(draft.needsDiscardConfirmation(votingEnabled = false))
+    }
+
+    @Test
+    fun `leaving does not ask when there is no draft`() {
+        assertFalse(NomineePick(submittedId = "s").needsDiscardConfirmation(votingEnabled = true))
+        assertFalse(NomineePick(submittedId = null).needsDiscardConfirmation(votingEnabled = true))
+    }
 }
