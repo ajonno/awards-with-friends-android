@@ -1,6 +1,9 @@
 package com.aamsco.awardswithfriends.ui.ceremonies
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.ComponentActivity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -50,6 +53,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -69,7 +73,24 @@ import org.robolectric.Shadows.shadowOf
 @Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
 class NomineePosterGridTest {
 
-    @get:Rule
+    // ComponentActivity is declared only by ui-test-manifest, which is a debug dependency.
+    // Registering it here lets these tests run in release unit-test variants too.
+    @get:Rule(order = 0)
+    val registerHostActivity = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val component = ComponentName(app, ComponentActivity::class.java)
+            shadowOf(app.packageManager).apply {
+                addActivityIfNotPresent(component)
+                addIntentFilterForActivity(
+                    component,
+                    IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+                )
+            }
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val nominees = listOf(
