@@ -1,0 +1,202 @@
+package com.aamsco.awardswithfriends.ui.ceremonies
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The pick and unpick rules for the nominee poster grid. The backend has no delete-vote function,
+ * so a submitted pick can only be replaced, never removed.
+ */
+class NomineePickTest {
+
+    private val open = true
+    private val closed = false
+
+    // --- Picking with no submitted vote ---
+
+    @Test
+    fun `first tap with no vote picks the nominee as an unsubmitted pick`() {
+        val pick = NomineePick(submittedId = null).onTap("a", open)
+        assertEquals("a", pick.selectedId)
+        assertEquals("a", pick.draftId)
+        assertTrue(pick.hasChanges)
+    }
+
+    @Test
+    fun `tapping an unsubmitted pick again removes it`() {
+        val pick = NomineePick(submittedId = null).onTap("a", open)
+        assertEquals(PickTapEffect.REMOVE_PICK, pick.tapEffect("a", open))
+        val removed = pick.onTap("a", open)
+        assertNull(removed.selectedId)
+        assertNull(removed.draftId)
+        assertFalse(removed.hasChanges)
+    }
+
+    @Test
+    fun `tapping another nominee moves an unsubmitted pick`() {
+        val pick = NomineePick(submittedId = null).onTap("a", open).onTap("b", open)
+        assertEquals("b", pick.selectedId)
+        assertTrue(pick.hasChanges)
+    }
+
+    @Test
+    fun `pick, remove, pick again works`() {
+        val pick = NomineePick(submittedId = null)
+            .onTap("a", open).onTap("a", open).onTap("a", open)
+        assertEquals("a", pick.selectedId)
+    }
+
+    // --- With a submitted vote ---
+
+    @Test
+    fun `the submitted vote is the pick when there is no draft`() {
+        val pick = NomineePick(submittedId = "s")
+        assertEquals("s", pick.selectedId)
+        assertNull(pick.draftId)
+        assertFalse(pick.hasChanges)
+    }
+
+    @Test
+    fun `tapping the submitted pick itself does nothing`() {
+        val pick = NomineePick(submittedId = "s")
+        assertEquals(PickTapEffect.NONE, pick.tapEffect("s", open))
+        assertEquals(pick, pick.onTap("s", open))
+        assertEquals("s", pick.onTap("s", open).selectedId)
+    }
+
+    @Test
+    fun `a new pick over a submitted pick is a draft`() {
+        val pick = NomineePick(submittedId = "s").onTap("n", open)
+        assertEquals("n", pick.selectedId)
+        assertEquals("n", pick.draftId)
+        assertTrue(pick.hasChanges)
+    }
+
+    @Test
+    fun `tapping a new pick made over a submitted pick reverts to the submitted pick`() {
+        val pick = NomineePick(submittedId = "s").onTap("n", open)
+        assertEquals(PickTapEffect.REVERT_TO_SUBMITTED, pick.tapEffect("n", open))
+        val reverted = pick.onTap("n", open)
+        assertEquals("s", reverted.selectedId)
+        assertNull(reverted.draftId)
+        assertFalse(reverted.hasChanges)
+    }
+
+    @Test
+    fun `tapping the submitted nominee while a draft is elsewhere goes back to the vote`() {
+        val pick = NomineePick(submittedId = "s").onTap("n", open)
+        assertEquals(PickTapEffect.SELECT, pick.tapEffect("s", open))
+        val back = pick.onTap("s", open)
+        assertEquals("s", back.selectedId)
+        assertFalse(back.hasChanges)
+    }
+
+    @Test
+    fun `a submitted pick can never be removed, whatever the tap sequence`() {
+        val taps = listOf("s", "n", "n", "s", "s", "m", "n", "n", "s", "m", "m")
+        var pick = NomineePick(submittedId = "s")
+        for (tap in taps) {
+            pick = pick.onTap(tap, open)
+            assertEquals("after tap $tap", true, pick.selectedId != null)
+        }
+    }
+
+    @Test
+    fun `no tap ever leaves a draft equal to the submitted vote`() {
+        val ids = listOf("s", "a", "b")
+        var pick = NomineePick(submittedId = "s")
+        for (i in 0 until 50) {
+            pick = pick.onTap(ids[(i * 7 + i / 3) % ids.size], open)
+            assertTrue(pick.draftId != "s")
+            assertEquals(pick.draftId != null, pick.hasChanges)
+        }
+    }
+
+    // --- Voting closed ---
+
+    @Test
+    fun `taps do nothing while voting is closed`() {
+        val none = NomineePick(submittedId = null)
+        assertEquals(PickTapEffect.NONE, none.tapEffect("a", closed))
+        assertEquals(none, none.onTap("a", closed))
+
+        val voted = NomineePick(submittedId = "s")
+        assertEquals(PickTapEffect.NONE, voted.tapEffect("a", closed))
+        assertEquals(voted, voted.onTap("a", closed))
+    }
+
+    @Test
+    fun `a draft cannot be removed while voting is closed`() {
+        val draft = NomineePick(submittedId = null).onTap("a", open)
+        assertEquals(PickTapEffect.NONE, draft.tapEffect("a", closed))
+        assertEquals(draft, draft.onTap("a", closed))
+    }
+
+    // --- Live vote changes ---
+
+    @Test
+    fun `a vote arriving for the draft nominee clears the draft`() {
+        val draft = NomineePick(submittedId = null).onTap("a", open)
+        val confirmed = draft.withSubmitted("a")
+        assertEquals("a", confirmed.selectedId)
+        assertNull(confirmed.draftId)
+        assertFalse(confirmed.hasChanges)
+        // After confirmation, tapping it does nothing (it is now the submitted pick).
+        assertEquals(PickTapEffect.NONE, confirmed.tapEffect("a", open))
+    }
+
+    @Test
+    fun `a different vote arriving keeps the draft`() {
+        val draft = NomineePick(submittedId = "s").onTap("n", open)
+        val updated = draft.withSubmitted("t")
+        assertEquals("t", updated.submittedId)
+        assertEquals("n", updated.selectedId)
+        assertTrue(updated.hasChanges)
+        assertEquals(PickTapEffect.REVERT_TO_SUBMITTED, updated.tapEffect("n", open))
+        assertEquals("t", updated.onTap("n", open).selectedId)
+    }
+
+    @Test
+    fun `a vote arriving with no draft becomes the pick`() {
+        val pick = NomineePick(submittedId = null).withSubmitted("s")
+        assertEquals("s", pick.selectedId)
+        assertFalse(pick.hasChanges)
+    }
+
+    @Test
+    fun `a raw draft equal to the vote is treated as no draft`() {
+        val pick = NomineePick(submittedId = "s", rawDraftId = "s")
+        assertNull(pick.draftId)
+        assertFalse(pick.hasChanges)
+        assertEquals(PickTapEffect.NONE, pick.tapEffect("s", open))
+    }
+
+    // --- What is drawn as the pick ---
+
+    @Test
+    fun `no pick is shown once a winner is announced`() {
+        val voted = NomineePick(submittedId = "s")
+        assertNull(voted.displayedPickId(hasWinner = true, votingEnabled = false))
+        assertNull(voted.displayedPickId(hasWinner = true, votingEnabled = true))
+        val draft = NomineePick(submittedId = null).onTap("a", open)
+        assertNull(draft.displayedPickId(hasWinner = true, votingEnabled = false))
+    }
+
+    @Test
+    fun `while voting is closed only the submitted pick is shown`() {
+        val draft = NomineePick(submittedId = "s").onTap("n", open)
+        assertEquals("s", draft.displayedPickId(hasWinner = false, votingEnabled = false))
+        val unsubmitted = NomineePick(submittedId = null).onTap("a", open)
+        assertNull(unsubmitted.displayedPickId(hasWinner = false, votingEnabled = false))
+    }
+
+    @Test
+    fun `while voting is open the selected nominee is shown`() {
+        assertEquals("n", NomineePick("s").onTap("n", open).displayedPickId(false, true))
+        assertEquals("s", NomineePick("s").displayedPickId(false, true))
+        assertNull(NomineePick(null).displayedPickId(false, true))
+    }
+}

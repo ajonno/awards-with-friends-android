@@ -37,3 +37,8 @@ val TextTertiary = Color(0xFF64748B)
 val TextPrimaryLight = Color(0xFF0F172A)
 val TextSecondaryLight = Color(0xFF475569)
 val TextTertiaryLight = Color(0xFF94A3B8)
+
+// Nominee poster grid: the user's current pick (border and tick badge).
+// Matches the iOS poster grid. Only used for the pick; other greens keep their meanings.
+val PickGreenDark = Color(0xFF30D158)
+val PickGreenLight = Color(0xFF1F9D45)

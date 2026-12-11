@@ -1,13 +1,14 @@
 package com.aamsco.awardswithfriends.ui.ceremonies
 
 import android.content.Intent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,17 +16,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
@@ -33,8 +33,6 @@ import com.aamsco.awardswithfriends.data.model.Category
 import com.aamsco.awardswithfriends.data.model.Nominee
 import com.aamsco.awardswithfriends.data.model.Vote
 import com.aamsco.awardswithfriends.ui.components.TrailerPlayerActivity
-import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +49,9 @@ fun CeremonyDetailScreen(
     val uiState by viewModel.uiState.collectAsState()
     // Only show votes if user is in at least one non-inactive competition (matches iOS)
     val activeVotes = if (uiState.hasAnyCompetition) uiState.votes else emptyMap()
-    var selectedCategory by remember { mutableStateOf<Category?>(null) }
+    // Hold the id, not the Category, so the open sheet follows live changes (lock, winner).
+    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCategory = selectedCategoryId?.let { id -> uiState.categories.find { it.id == id } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -67,6 +67,13 @@ fun CeremonyDetailScreen(
         }
     }
 
+    // Close the sheet if its category goes away (hidden or deleted) while it is open.
+    LaunchedEffect(selectedCategoryId, selectedCategory, uiState.isLoading) {
+        if (selectedCategoryId != null && selectedCategory == null && !uiState.isLoading) {
+            selectedCategoryId = null
+        }
+    }
+
     // Bottom sheet for category details
     selectedCategory?.let { category ->
         CategoryBottomSheet(
@@ -75,16 +82,16 @@ fun CeremonyDetailScreen(
             canVote = uiState.openCompetitionCount > 0,
             isVoting = uiState.isVoting,
             sheetState = sheetState,
-            onDismiss = { selectedCategory = null },
+            onDismiss = { selectedCategoryId = null },
             onNavigateToCompetitions = {
-                selectedCategory = null
+                selectedCategoryId = null
                 onNavigateToCompetitions()
             },
             onSubmitVote = { nomineeId ->
                 viewModel.castCeremonyVote(
                     categoryId = category.id,
                     nomineeId = nomineeId,
-                    onSuccess = { selectedCategory = null }
+                    onSuccess = { selectedCategoryId = null }
                 )
             }
         )
@@ -187,7 +194,7 @@ fun CeremonyDetailScreen(
                         CategoryRow(
                             category = category,
                             vote = activeVotes[category.id],
-                            onClick = { selectedCategory = category }
+                            onClick = { selectedCategoryId = category.id }
                         )
                     }
                 }
@@ -408,22 +415,25 @@ private fun CategoryBottomSheet(
     onNavigateToCompetitions: () -> Unit,
     onSubmitVote: (nomineeId: String) -> Unit
 ) {
-    // Initialize with current vote's nominee if exists
-    var selectedNomineeId by remember(currentVote) {
-        mutableStateOf(currentVote?.nomineeId)
+    // Only the unsubmitted draft is local state. The submitted pick always comes from the live
+    // vote, so a vote confirmed or changed while the sheet is open does not wipe the draft.
+    var draftId by rememberSaveable(category.id) { mutableStateOf<String?>(null) }
+    val pick = NomineePick(submittedId = currentVote?.nomineeId, rawDraftId = draftId)
+    // Drop a stored draft once it matches the vote, so it cannot come back if the vote changes again.
+    LaunchedEffect(pick.draftId) {
+        if (draftId != pick.draftId) draftId = pick.draftId
     }
+    val votingEnabled = isVotingEnabled(category, canVote)
     val context = LocalContext.current
 
-    // Voting is disabled if: locked, has winner, OR user can't vote (no open competitions)
-    val isVotingDisabled = category.isVotingLocked || category.hasWinner || !canVote
-
-    // Check if user has changed their selection
-    val hasChanges = selectedNomineeId != null && selectedNomineeId != currentVote?.nomineeId
-
-    val showSubmitButton = !category.isVotingLocked && !category.hasWinner
-
-    // Unsaved changes dialog
     var showDiscardDialog by remember { mutableStateOf(false) }
+    val requestDismiss: () -> Unit = {
+        if (pick.hasChanges) {
+            showDiscardDialog = true
+        } else {
+            onDismiss()
+        }
+    }
 
     if (showDiscardDialog) {
         AlertDialog(
@@ -447,266 +457,197 @@ private fun CategoryBottomSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = {
-            if (hasChanges) {
-                showDiscardDialog = true
-            } else {
-                onDismiss()
-            }
-        },
+        onDismissRequest = requestDismiss,
         sheetState = sheetState
     ) {
-        Column(
+        CategorySheetContent(
+            category = category,
+            pick = pick,
+            canVote = canVote,
+            isVoting = isVoting,
+            onTapNominee = { nomineeId ->
+                draftId = pick.onTap(nomineeId, votingEnabled).draftId
+            },
+            onDone = requestDismiss,
+            onNavigateToCompetitions = onNavigateToCompetitions,
+            onSubmit = { pick.selectedId?.let(onSubmitVote) },
+            onPlayTrailer = { youTubeId ->
+                val intent = Intent(context, TrailerPlayerActivity::class.java).apply {
+                    putExtra(TrailerPlayerActivity.EXTRA_YOUTUBE_ID, youTubeId)
+                }
+                context.startActivity(intent)
+            },
+            modifier = Modifier.fillMaxHeight(0.95f)
+        )
+    }
+}
+
+/** Voting is open in the sheet only if the category is unlocked, undecided and the user can vote. */
+internal fun isVotingEnabled(category: Category, canVote: Boolean): Boolean =
+    !category.isVotingLocked && !category.hasWinner && canVote
+
+/**
+ * The category sheet's content: header, status cards, the nominee poster grid and the submit
+ * button. Separate from the modal sheet so it can be rendered and tested on its own.
+ */
+@Composable
+internal fun CategorySheetContent(
+    category: Category,
+    pick: NomineePick,
+    canVote: Boolean,
+    isVoting: Boolean,
+    onTapNominee: (nomineeId: String) -> Unit,
+    onDone: () -> Unit,
+    onNavigateToCompetitions: () -> Unit,
+    onSubmit: () -> Unit,
+    onPlayTrailer: (youTubeId: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val votingEnabled = isVotingEnabled(category, canVote)
+    val displayedPickId = pick.displayedPickId(hasWinner = category.hasWinner, votingEnabled = votingEnabled)
+    val showSubmitButton = !category.isVotingLocked && !category.hasWinner
+    val peopleCategory = remember(category.name) { isPeopleCategory(category.name) }
+    val sidePadding = NomineeGridMetrics.ContentPadding
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Header
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.95f)
+                .padding(horizontal = sidePadding),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = category.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                TextButton(onClick = {
-                    if (hasChanges) {
-                        showDiscardDialog = true
-                    } else {
-                        onDismiss()
+            Text(
+                text = category.name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onDone) {
+                Text("Done")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = NomineeGridMetrics.MinTileWidth),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(NOMINEE_GRID_TEST_TAG),
+            contentPadding = PaddingValues(
+                start = sidePadding,
+                end = sidePadding,
+                bottom = sidePadding
+            ),
+            horizontalArrangement = Arrangement.spacedBy(NomineeGridMetrics.HorizontalSpacing),
+            verticalArrangement = Arrangement.spacedBy(NomineeGridMetrics.VerticalSpacing)
+        ) {
+            // Status section
+            if (category.isVotingLocked && !category.hasWinner) {
+                fullWidthItem(key = "locked") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFFFF9800)
+                        )
+                        Text(
+                            text = "Voting is locked for this category",
+                            color = Color(0xFFFF9800)
+                        )
                     }
-                }) {
-                    Text("Done")
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Scrollable content area
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 8.dp)
-            ) {
-                // Status section
-                if (category.isVotingLocked && !category.hasWinner) {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = Color(0xFFFF9800)
-                            )
-                            Text(
-                                text = "Voting is locked for this category",
-                                color = Color(0xFFFF9800)
-                            )
-                        }
-                    }
+            // Winner section
+            category.winner?.let { winner ->
+                fullWidthItem(key = "winner") {
+                    WinnerCard(winner = winner)
                 }
+            }
 
-                // Winner section
-                category.winner?.let { winner ->
-                    item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFFFFD700).copy(alpha = 0.1f)
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Winner -", fontWeight = FontWeight.SemiBold)
-                                    Icon(
-                                        imageVector = Icons.Default.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFFD700)
-                                    )
-                                    Text(
-                                        text = winner.title,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-
-                                winner.subtitle?.let { subtitle ->
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                if (winner.imageUrl.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    AsyncImage(
-                                        model = winner.imageUrl,
-                                        contentDescription = winner.title,
-                                        modifier = Modifier
-                                            .heightIn(max = 200.dp)
-                                            .clip(RoundedCornerShape(12.dp)),
-                                        contentScale = ContentScale.Fit
-                                    )
-                                }
-                            }
-                        }
-                    }
+            // Join competition prompt (no open competition and voting is still open)
+            if (!canVote && !category.isVotingLocked && !category.hasWinner) {
+                fullWidthItem(key = "join") {
+                    JoinCompetitionCard(onNavigateToCompetitions = onNavigateToCompetitions)
                 }
+            }
 
-                // Join competition prompt (show when user hasn't paid and voting is still open)
-                if (!canVote && !category.isVotingLocked && !category.hasWinner) {
-                    item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Groups,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(40.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "Join a competition to vote on awards!",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Create or join a competition with friends to start voting!",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Button(
-                                    onClick = onNavigateToCompetitions
-                                ) {
-                                    Text("Go to Competitions")
-                                }
-                            }
-                        }
-                    }
-                }
+            // Nominees section header
+            fullWidthItem(key = "nominees-header") {
+                Text(
+                    text = if (votingEnabled) "Select your prediction" else "Nominees",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
 
-                // Nominees section header
-                item {
+            if (category.nominees.isEmpty()) {
+                fullWidthItem(key = "no-nominees") {
                     Text(
-                        text = "Nominees",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        text = "No nominees available",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                // Nominees list
-                if (category.nominees.isEmpty()) {
-                    item {
-                        Text(
-                            text = "No nominees available",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                } else {
-                    items(
-                        items = category.nominees,
-                        key = { it.id }
-                    ) { nominee ->
-                        NomineeRow(
-                            nominee = nominee,
-                            isSelected = selectedNomineeId == nominee.id,
-                            isWinner = category.isCorrectNominee(nominee.id),
-                            isLocked = isVotingDisabled,
-                            onClick = {
-                                if (!isVotingDisabled) {
-                                    selectedNomineeId = nominee.id
-                                }
-                            },
-                            onPlayTrailer = if (nominee.trailerYouTubeId != null) {
-                                {
-                                    val intent = Intent(context, TrailerPlayerActivity::class.java).apply {
-                                        putExtra(TrailerPlayerActivity.EXTRA_YOUTUBE_ID, nominee.trailerYouTubeId)
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            } else null,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
+            } else {
+                items(
+                    items = category.nominees,
+                    key = { it.id },
+                    contentType = { NOMINEE_CONTENT_TYPE }
+                ) { nominee ->
+                    val trailerId = nominee.trailerYouTubeId
+                    NomineePosterTile(
+                        nominee = nominee,
+                        isPicked = displayedPickId == nominee.id,
+                        isWinner = category.isCorrectNominee(nominee.id),
+                        tapEffect = pick.tapEffect(nominee.id, votingEnabled),
+                        placeholderIsPerson = peopleCategory,
+                        onTap = { onTapNominee(nominee.id) },
+                        onPlayTrailer = trailerId?.let { id -> { onPlayTrailer(id) } }
+                    )
                 }
             }
+        }
 
-            // Fixed Submit Prediction button at bottom (only show if user can vote)
-            if (showSubmitButton && canVote) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    tonalElevation = 3.dp
+        // Fixed Submit Prediction button at bottom (only show if user can vote)
+        if (showSubmitButton && canVote) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                tonalElevation = 3.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = sidePadding)
+                        .padding(top = 12.dp, bottom = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
+                    Button(
+                        onClick = onSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 12.dp, bottom = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .height(50.dp),
+                        enabled = pick.hasChanges && !isVoting
                     ) {
-                        Button(
-                            onClick = {
-                                if (selectedNomineeId != null) {
-                                    onSubmitVote(selectedNomineeId!!)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp),
-                            enabled = hasChanges && !isVoting
-                        ) {
-                            if (isVoting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(
-                                    text = if (currentVote != null) "Update Prediction" else "Submit Prediction",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                        if (isVoting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(
+                                text = if (pick.submittedId != null) "Update Prediction" else "Submit Prediction",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -715,195 +656,104 @@ private fun CategoryBottomSheet(
     }
 }
 
+internal const val NOMINEE_GRID_TEST_TAG = "nomineePosterGrid"
+private const val NOMINEE_CONTENT_TYPE = "nominee"
+
+private fun LazyGridScope.fullWidthItem(key: String, content: @Composable () -> Unit) {
+    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
+}
+
 @Composable
-private fun NomineeRow(
-    nominee: Nominee,
-    isSelected: Boolean,
-    isWinner: Boolean,
-    isLocked: Boolean,
-    onClick: () -> Unit,
-    onPlayTrailer: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val trailerButtonWidthPx = with(density) { 80.dp.toPx() }
-    val offsetX = remember { Animatable(0f) }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+private fun WinnerCard(winner: Nominee) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = Color(0xFFFFD700).copy(alpha = 0.1f)
+        )
     ) {
-        // Trailer action behind the card (revealed on swipe)
-        if (onPlayTrailer != null) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color(0xFF2196F3), RoundedCornerShape(12.dp))
-                    .clickable {
-                        onPlayTrailer()
-                        scope.launch { offsetX.animateTo(0f, tween(200)) }
-                    },
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Column(
-                    modifier = Modifier.padding(end = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircle,
-                        contentDescription = "Play trailer",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Text(
-                        text = "Trailer",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
-        // Main card content (swipeable)
-        Card(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .then(
-                    if (onPlayTrailer != null) {
-                        Modifier.pointerInput(Unit) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    scope.launch {
-                                        val target = if (offsetX.value < -trailerButtonWidthPx / 2) {
-                                            -trailerButtonWidthPx
-                                        } else {
-                                            0f
-                                        }
-                                        offsetX.animateTo(target, tween(200))
-                                    }
-                                },
-                                onHorizontalDrag = { _, dragAmount ->
-                                    scope.launch {
-                                        val newOffset = (offsetX.value + dragAmount)
-                                            .coerceIn(-trailerButtonWidthPx, 0f)
-                                        offsetX.snapTo(newOffset)
-                                    }
-                                }
-                            )
-                        }
-                    } else Modifier
-                ),
-            colors = CardDefaults.cardColors(
-                containerColor = when {
-                    isWinner -> Color(0xFFFFD700).copy(alpha = 0.1f)
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                }
-            )
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Radio button + image — taps to vote
-                Row(
-                    modifier = Modifier.clickable(enabled = !isLocked, onClick = onClick),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!isLocked) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "Selected" else "Not selected",
-                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                Text("Winner -", fontWeight = FontWeight.SemiBold)
+                Icon(
+                    imageVector = Icons.Default.EmojiEvents,
+                    contentDescription = null,
+                    tint = Color(0xFFFFD700)
+                )
+                Text(
+                    text = winner.title,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
-                    if (nominee.imageUrl.isNotEmpty()) {
-                        AsyncImage(
-                            model = nominee.imageUrl,
-                            contentDescription = nominee.title,
-                            modifier = Modifier
-                                .size(50.dp, 70.dp)
-                                .clip(RoundedCornerShape(6.dp)),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                }
+            winner.subtitle?.let { subtitle ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                // Text area — now always selects nominee (trailer moved to swipe)
-                Column(
+            if (winner.imageUrl.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                AsyncImage(
+                    model = winner.imageUrl,
+                    contentDescription = winner.title,
                     modifier = Modifier
-                        .weight(1f)
-                        .clickable(enabled = !isLocked, onClick = onClick)
-                ) {
-                    Text(
-                        text = nominee.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    nominee.subtitle?.let { subtitle ->
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+    }
+}
 
-                    if (onPlayTrailer != null) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Swipe for trailer",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Winner badge
-                if (isWinner) {
-                    Surface(
-                        color = Color(0xFFFFD700).copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.EmojiEvents,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = Color(0xFFFFD700)
-                            )
-                            Text(
-                                text = "Winner",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFFFFD700)
-                            )
-                        }
-                    }
-                }
+@Composable
+private fun JoinCompetitionCard(onNavigateToCompetitions: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.Groups,
+                contentDescription = null,
+                modifier = Modifier.size(40.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Join a competition to vote on awards!",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Create or join a competition with friends to start voting!",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = onNavigateToCompetitions) {
+                Text("Go to Competitions")
             }
         }
     }
