@@ -92,6 +92,62 @@ Sign-out (the token removal, the 5 s timeout and the retire fallback) was not ru
 Line numbers in the findings updated on 9 Dec (evening) refer to `c6fa749`. Older `MainActivity.kt`
 citations elsewhere in this file predate the push-fix merge and are about 25 lines low.
 
+**Nominee poster grid, 11 Dec 2026, at `d9d1f9a`.** Branch `feature/nominee-poster-grid`, cut
+from `develop` at `f77113c`. `develop`'s code is still the 1.5.0 code at `d7fe528`; the commits
+since then change only this file and `docs/`.
+- `a92e56b` replaces the swipe rows in the ceremony screen's category sheet with a poster grid
+  (`LazyVerticalGrid`, adaptive 140 dp columns, 2:3 posters, stable keys, Coil with a placeholder
+  icon behind each poster). The pick has a 4 dp green border and a 28 dp tick (`#30D158` dark,
+  `#1F9D45` light), and no pick shows once a winner is announced. Tapping the pick again removes
+  an unsubmitted pick, or goes back to the submitted pick when one exists; tapping the submitted
+  pick does nothing. Votes still go only through `castCeremonyVote`; no delete call was added. The
+  rules are in `NomineePick.kt` (23 tests) and the grid has 15 Robolectric tests. Robolectric
+  4.18.1, androidx.test core and the Compose test library were added to unit tests.
+- `e51cda9` fixes what review of `a92e56b` found (below), and `d9d1f9a` lets the grid tests run
+  in release unit-test variants.
+- The iOS branch this feature was to match (`feature/nominee-poster-grid`, `66d92d2`) is not on
+  GitHub, so the column width, spacing and poster ratio follow Material defaults, not iOS's. The
+  colours, sizes and tap rules come from the task description.
+
+Four Opus reviewers each read one area in full at `a92e56b`: sheet state and the voting rules;
+image loading and memory; accessibility; build, tests and the carried-forward findings that touch
+these files. An adversarial verifier then checked each reviewer's findings. Cites below are re-cited
+at `d9d1f9a`.
+
+Checks: on `develop` (`f77113c`), `assembleDebug` passes, 229 unit tests pass, and `lintDevDebug`
+gives 0 errors and 71 warnings. At `e51cda9`, `assembleDebug` passes and lint gives 0 errors with no
+warning type increased. At `d9d1f9a`, 267 unit tests pass in each of the four unit-test variants
+(dev and prod, debug and release). No emulator was available (the container has no KVM), so the
+sheet was not run on a device. `docs/screenshots/nominee-poster-grid/` holds Robolectric renders of the sheet
+content in light and dark theme, with generated posters and invented names.
+
+Results:
+- Found during this review and fixed before merge (not numbered):
+  - The grid's 15 tests failed under `testProdReleaseUnitTest`, which the 1.5.0 review ran:
+    `ComponentActivity` is declared only by the debug-only `ui-test-manifest`. Fixed in
+    `d9d1f9a` by registering the activity with Robolectric in the test.
+  - Taps stayed live while a vote was in flight, so a pick could look removed while it was being
+    stored. Taps now do nothing while `isVoting` is true.
+  - The section keys (`winner`, `locked`, `join`) shared the grid's key space with nominee ids, and
+    a nominee slugged `winner` would crash the sheet. Keys now use `section:` and `nominee:`
+    prefixes.
+  - A draft hidden because voting closed while the sheet was open still raised "Unsaved Changes".
+  - Every visible tile recomposed on each pick change. The tap lambda is now stable and the winner
+    set is computed once per category.
+  - The winner card's image had no placeholder. It now uses the tiles' `PosterImage`.
+  - Tiles in locked or decided categories told TalkBack "Not selected", including the user's own
+    vote once a winner was announced.
+  - Titles were cut at two lines even at large font scales. They now wrap fully above 1.3x.
+  - "Winner" was read twice on a winning tile, and the winner card was read twice.
+  - Section titles were not headings.
+  - All but the first were found by the reviewers and are fixed in `e51cda9`.
+- Fixed or partly fixed by this branch: L75's crash (fixed); M15 and L39 in the live screen; M34's
+  stale category; M36 (Robolectric and the Compose test library are now available); M16 (more
+  tests).
+- Still holds, with new cites: M9, M14 (with additions), L9 (with a correction: light theme
+  is worse), L22, L29, L32, L60.
+- New: L80-L82.
+
 **Release review for 1.5.0, 10 Dec 2026 (evening), at `d7fe528`.** Branch
 `feature/release-1.5.0`, cut from `develop` at `c64be86` (which added the year grouping of past
 ceremonies to the work reviewed below):
@@ -1055,6 +1111,11 @@ still backed up (see L18).
   exclusion, or set `allowBackup="false"`.
 
 #### M9. Dependency hygiene
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds. The branch adds Robolectric 4.18.1 and androidx.test core
+1.7.0 (`libs.versions.toml:9-10, 88-89`) and takes the Compose test library from the same old
+BOM (`app/build.gradle.kts:142-145`), so the BOM point above now covers unit tests too. `kotlinOptions` is unchanged
+(`app/build.gradle.kts:77-79`), and the Firebase `-ktx` block has moved to `:117-121`.
+
 **Status (10 Dec 2026, `39005f8`):** still holds. Cites: `libs.versions.toml:3, 12, 15, 17, 19`,
 `app/build.gradle.kts:77-79, 113-117`.
 
@@ -1185,6 +1246,13 @@ called from `MainActivity.kt:306`). Token removal on sign-out is now H3's partia
   `areNotificationsEnabled()` plus the stored preference.
 
 #### M14. Unreachable screens and dead code
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds. The live sheet no longer shares code with
+`CategoryDetailScreen` (M15), so that file and `CategoryViewModel` are now plainly dead. Additions:
+- `CeremonyDetailScreen`'s `onNavigateToCategory` parameter is never used (`:43`).
+- `NomineePick.withSubmitted` is used only by tests (`NomineePick.kt:69`).
+- `isPeopleCategory` (`NomineePosterTile.kt:307`) repeats the same heuristic as the dead
+  `CategoryDetailScreen`.
+
 **Status (10 Dec 2026, `39005f8`):** still holds, with corrections. No longer dead:
 `AuthRepository.authStateFlow` (used by `ProfileViewModel`) and
 `CloudFunctionsDataSource.deleteAccount` (H6). The category flow is still unreachable
@@ -1215,6 +1283,11 @@ the dead `currentUserFlow`/`userFlow`) and `AuthRepository`'s `firestoreDataSour
   issue rather than shipping it dead.
 
 #### M15. Duplicated swipe-to-reveal nominee row
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** partly fixed. The ceremony sheet's swipe row is gone, replaced by the
+poster grid, whose trailer button is its own control (`NomineePosterTile.kt:191-207`). Only the
+dead `CategoryDetailScreen` (M14) still has the swipe row (`CategoryDetailScreen.kt:289-508`). Deleting
+that screen closes this finding.
+
 **Status (10 Dec 2026, `39005f8`):** still holds. Both swipe rows are unchanged and still launch a
 coroutine per drag event. Cites: `CeremonyDetailScreen.kt:718-910` (`:788-794`),
 `CategoryDetailScreen.kt:289-508` (`:375-380`).
@@ -1228,6 +1301,13 @@ coroutine per drag event. Cites: `CeremonyDetailScreen.kt:718-910` (`:788-794`),
   `Modifier.anchoredDraggable` or a single `draggable` state instead of per-event coroutines.
 
 #### M16. Test coverage
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** partly fixed. 267 unit tests at `d9d1f9a` (229 at `d7fe528`, plus
+23 in `NomineePickTest` and 15 in `NomineePosterGridTest`). The pick rules and the sheet's content
+are covered. Not covered: `CategoryBottomSheet`'s own wiring (the draft state, the discard dialog,
+`requestDismiss`), because the grid test re-creates that wiring instead of calling it
+(`NomineePosterGridTest.kt:123-155`, `CeremonyDetailScreen.kt:407-488`); and failed or slow
+poster loads (L80). The rest of the list below still holds.
+
 **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** partly fixed. 229 unit tests in 15 files at `d7fe528`
 (214 at `c4958cb`, plus 15 in `BillingEntitlementTest`); all pass on `testDevDebugUnitTest` and
 `testProdReleaseUnitTest`. Still untested:
@@ -1737,6 +1817,12 @@ backend `competitions.ts:24-151, 200-276`.
   optionally send a client request id.
 
 #### M34. Vote errors show behind the category sheet, and the sheet shows a stale category
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** partly fixed. The sheet now keeps only the category's id
+(`rememberSaveable`) and looks the category up in `uiState.categories`, so a lock or winner that
+arrives while the sheet is open is shown, Submit disappears, and the sheet closes if the category
+goes away (`CeremonyDetailScreen.kt:52-53, 70-74`). Still open: a rejected vote's error still goes
+to the snackbar under the sheet (`:55, 62-66, 101`).
+
 **Status (10 Dec 2026, `39005f8`):** still holds. The sheet still holds the `Category` captured at
 tap time, and a server rejection (`failed-precondition` for a locked or decided category) still goes
 to the Scaffold snackbar under the sheet. M26 and L59 reach the same hidden error. Cites:
@@ -1768,6 +1854,11 @@ flag, and `ITEM_ALREADY_OWNED` falls into the generic error branch. Cites:
   on resume and on `ITEM_ALREADY_OWNED`, and show a PENDING state.
 
 #### M36. Test dependencies are JUnit 4 only, so most of M16 cannot be written yet
+**Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** partly fixed. Robolectric, androidx.test core and the Compose
+test library are now unit-test dependencies (`app/build.gradle.kts:80-83, 142-145`), so
+`PushRoute.fromExtras(Bundle)`, `NotificationPromptStore` and Compose screens can now run in unit
+tests. There is still no `kotlinx-coroutines-test`, Turbine or mocking library.
+
 **Status (10 Dec 2026, `39005f8`):** still holds. There is still no coroutines-test, Robolectric or
 mocking library. The new tests avoid that by testing pure functions with `runBlocking` and an
 injected `sleep`, so the code that carries the M23 and H6 fixes (`AuthRepository`,
@@ -2135,7 +2226,12 @@ review and the orchestrator's device run.
   `CeremonyRepository.kt:21-22, 63, 67`.
   **Earlier status (9 Dec 2026):** still holds. `CeremonyRepository.kt:21-22`: returns `""` for a signed-out uid and silently queries
   `odUserId == ""`; return `emptyFlow()` instead.
-- **L9** — **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
+- **L9** — **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds, with a correction. The worst contrast is in light
+  theme, not dark (L82). The pick green is now in `Color.kt`, but the ceremony screen still
+  hard-codes orange, green, gold and gray: `CeremonyDetailScreen.kt:211, 215, 337, 342, 358, 367,
+  377, 384, 391, 589, 593, 708, 725`, `NomineePosterTile.kt:97`. The other cites below are
+  unchanged.
+  **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
   `CeremonyDetailScreen.kt:205, 209, 331, 336, 352, 371, 378, 385, 508, 512, 526, 743, 801, 884, 896, 902`,
   `CeremoniesScreen.kt:197-201`, `CompetitionDetailScreen.kt:470-493`,
   `LeaderboardScreen.kt:416, 426, 516-528`, `CategoryDetailScreen.kt:330, 483-500`,
@@ -2280,7 +2376,10 @@ review and the orchestrator's device run.
   falls back to `true`, and the config collectors have no `.catch` (after a sign-out
   PERMISSION_DENIED the collector ends and the value sticks, inferred). The paywall sells the
   product whatever the flag says. Fix: have the paywall observe the flag; add `.catch` and retry.
-- **L22** — **Status (10 Dec 2026, `39005f8`):** still holds (inferred, not run). Cites:
+- **L22** — **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds (inferred, not run). The discard check moved into
+  `requestDismiss`, which is also the sheet's `onDismissRequest`; "Keep Editing" still only closes
+  the dialog. Cites: `CeremonyDetailScreen.kt:437-468` (Keep Editing at `:459`).
+  **Status (10 Dec 2026, `39005f8`):** still holds (inferred, not run). Cites:
   `CeremonyDetailScreen.kt:428-457`.
   *As found (9 Dec, evening):* "Keep Editing" in the discard dialog likely leaves an invisible sheet.
   `CeremonyDetailScreen.kt:428-457`. On swipe, scrim tap or Back the sheet is already hidden
@@ -2347,7 +2446,9 @@ review and the orchestrator's device run.
   *As found (9 Dec, evening):* The picks sheet hides errors. `LeaderboardScreen.kt:253-261, 324-352`,
   `LeaderboardViewModel.kt:92`. A failed load shows "No Picks", failed categories show an empty
   list, and the competition is re-fetched each time the sheet opens.
-- **L29** — **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
+- **L29** — **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds. `CeremonyDetailScreen` also uses `collectAsState`
+  (`CeremonyDetailScreen.kt:48`).
+  **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
   `LeaderboardScreen.kt:41, 101-129, 442-448, 479-499, 530-535`,
   `CompetitionDetailScreen.kt:42, 383`, `CategoryDetailScreen.kt:51`.
   *As found (9 Dec, evening):* Leaderboard accessibility. The score is read twice (`LeaderboardScreen.kt:479-499`);
@@ -2375,7 +2476,10 @@ review and the orchestrator's device run.
   `competitions.ts:42-53`.
   *As found (9 Dec, evening):* Categories with no `event` appear in every ceremony of that year and inflate the
   leaderboard's `totalCategories` (`FirestoreDataSource.kt:113-115`; depends on legacy data).
-- **L32** — **Status (10 Dec 2026, `39005f8`):** still holds for the row text and the sheet's winner
+- **L32** — **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds for the category row and the sheet's winner card,
+  which use `Category.winner` (`CeremonyDetailScreen.kt:327, 600`). The grid's tiles mark every
+  tied winner (`:537, 641`).
+  **Status (10 Dec 2026, `39005f8`):** still holds for the row text and the sheet's winner
   card. The nominee rows (`isCorrectNominee`) and the leaderboard picks sheet
   (`resolvedCorrectNomineeIds`) already handle ties. Cites: `Category.kt:38-40`,
   `CeremonyDetailScreen.kt:321, 519, 652`, `LeaderboardScreen.kt:338-341`.
@@ -2426,7 +2530,12 @@ review and the orchestrator's device run.
   pause/destroy (audio may continue in the background, inferred); fullscreen never calls
   `onCustomViewHidden` or handles Back. Fix: allow only `youtube.com/embed` in
   `shouldOverrideUrlLoading`, pause and destroy in `onRelease`, handle Back in fullscreen.
-- **L39** — **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
+- **L39** — **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** partly fixed. Each nominee tile is now one click target with
+  `Role.Button`, a click label that says what the tap does ("Pick this nominee", "Remove your pick"),
+  a "Selected" state, and a separate trailer button (`NomineePosterTile.kt:136-152, 191-207`).
+  Still open: `CompetitionPromptCard` and `CategoryRow` are a `Card` with `.clickable` and no role
+  (`CeremonyDetailScreen.kt:221, 273`).
+  **Status (10 Dec 2026, `39005f8`):** still holds. Cites:
   `CeremonyDetailScreen.kt:212-215, 739-767, 815-846`.
   *As found (9 Dec, evening):* Nominee row accessibility. `CeremonyDetailScreen.kt:212-215, 739-767, 815-846`. One
   nominee is two click targets; selection is a contentDescription, not a state; the trailer
@@ -2617,6 +2726,9 @@ review and the orchestrator's device run.
 - **L60** — A finishing vote closes whichever category sheet is open, and a listener error reports
   a recorded vote as failed. **Status (10 Dec 2026, `39005f8`):** new, confirmed by reading; minor
   impact. Area C.
+  - **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** still holds. The sheet now keeps an id, so the fix reads
+    `if (selectedCategoryId == categoryId)`. Cites: `CeremonyDetailScreen.kt:82, 93, 670`,
+    `CeremonyDetailViewModel.kt:150-178`.
   - `CeremonyDetailScreen.kt:83-89, 449-458, 695`, `CeremonyDetailViewModel.kt:150-178` (wait at
     `:157-160`, `catch (e: Exception)` at `:175`)
   - **What**: `onSuccess = { selectedCategory = null }` runs when the callable and the confirmation
@@ -2851,6 +2963,9 @@ review and the orchestrator's device run.
     allow a day of grace. Add a UTC+11 test.
 - **L75** — A category with duplicate or missing nominee ids crashes the ceremony sheet. **Status (10 Dec 2026, release 1.5.0, `d7fe528`):** new;
   inferred, data-dependent, and it existed before this release. Area C.
+  - **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** fixed for the crash. The grid keys each nominee by its id, or by
+    index and id when ids repeat or are blank (`CeremonyDetailScreen.kt:505-516, 632-635`), tested
+    by `NomineePosterGridTest.kt:276-302`. Two nominees with the same id still share a pick (L81).
   - `CeremonyDetailScreen.kt:645-648` (`items(category.nominees, key = { it.id })`), `Nominee.kt:8`
     (`id` defaults to `""`).
   - **What**: `LazyColumn` throws "Key … was already used" when two nominees share an id, or when
@@ -2910,10 +3025,44 @@ review and the orchestrator's device run.
     - Drop `@DocumentId` from `User.uid`, or stop writing `uid`.
     - Rename the Vote property with `@get:PropertyName("isCorrect")`/`@set:` on a `var`, or delete
       it.
+- **L80** — The grid tests never load a poster that fails or arrives slowly. **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):**
+  new. Area C.
+  - `NomineePosterGridTest.kt:107-116, 420-451`; untested code at `NomineePosterTile.kt:270-305`.
+  - **What**: every test uses a fake Coil interceptor that always returns a bitmap as a
+    memory-cache hit. Decode size is tested (`:305-316`), but these are not:
+    - the placeholder icon after a failed load, or for a nominee with no image URL;
+    - the crossfade, because a memory-cache hit skips it.
+    The placeholder icon has no content description, so only a pixel check can see it.
+  - **Fix**: add a test whose interceptor returns an `ErrorResult`, and check that the placeholder
+    pixels show; do the same for the empty-URL nominee.
+- **L81** — Two nominees with the same id both show as picked and answer the same tap. **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):**
+  new; data-dependent. Area C.
+  - `CeremonyDetailScreen.kt:640-642`, `NomineePick.kt:53-82`, `Nominee.kt:8`.
+  - **What**: since L75's fix the sheet no longer crashes on a repeated id, but the pick is stored
+    by id, so both tiles draw the border and tick, and either tap changes both. A vote for that id
+    is ambiguous on the server too. No current data has repeated ids (L75).
+  - **Fix**: drop repeated and blank ids before display and log them, or reject them at import
+    (L75's backend fix).
+- **L82** — In light theme the gold "Winner" text and the orange locked banner are hard to read.
+  **Status (11 Dec 2026, nominee poster grid, `d9d1f9a`):** new; worse than L9 says. Area C.
+  - `NomineePosterTile.kt:97, 232-258`, `CeremonyDetailScreen.kt:589, 593, 708, 725`.
+  - **What**: `#FFD700` text on its 20% gold badge in light theme is about 1.2:1, and `#FF9800` on the
+    light surface is about 2:1 (computed, not measured on a device). WCAG AA asks for 4.5:1 for
+    text of this size. In dark theme both pass. The gold treatment was kept on purpose, so the fix
+    should keep the gold fill and icon.
+  - **Fix**: use a darker gold and orange for text in light theme (for example `#8A6D00` and
+    `#B35C00`), and put the theme colours in `Color.kt` (L9).
 
 ---
 
 ## 3. Recommended next steps (priority order)
+
+*Added 11 Dec (nominee poster grid):*
+- Run the poster grid on a device in light and dark theme before release; it was only rendered
+  under Robolectric. When the iOS branch is pushed, compare the column width, spacing and poster
+  ratio with it.
+- Fix the light-theme contrast of "Winner" and the locked banner (L82), with L9.
+- Add failed-load and empty-URL poster tests (L80).
 
 *Added 10 Dec (release 1.5.0):*
 - **Before or with the 1.5.0 rollout (Play Console and PROD, not code):**
