@@ -92,6 +92,12 @@ fun CeremonyDetailScreen(
                     nomineeId = nomineeId,
                     onSuccess = { selectedCategoryId = null }
                 )
+            },
+            onRemoveVote = {
+                viewModel.removeCeremonyVote(
+                    categoryId = category.id,
+                    onSuccess = { selectedCategoryId = null }
+                )
             }
         )
     }
@@ -412,7 +418,8 @@ private fun CategoryBottomSheet(
     sheetState: SheetState,
     onDismiss: () -> Unit,
     onNavigateToCompetitions: () -> Unit,
-    onSubmitVote: (nomineeId: String) -> Unit
+    onSubmitVote: (nomineeId: String) -> Unit,
+    onRemoveVote: () -> Unit
 ) {
     // Only the unsubmitted draft is local state. The submitted pick always comes from the live
     // vote, so a vote confirmed or changed while the sheet is open does not wipe the draft.
@@ -429,8 +436,28 @@ private fun CategoryBottomSheet(
     // recomposition when only another tile's state changed.
     val currentPick by rememberUpdatedState(pick)
     val currentTapsEnabled by rememberUpdatedState(areTapsEnabled(category, canVote, isVoting))
+    // Tapping the submitted pick asks before removing it; every other tap changes only the draft.
+    var showRemoveDialog by remember { mutableStateOf(false) }
     val onTapNominee: (String) -> Unit = remember {
-        { nomineeId -> draftId = currentPick.onTap(nomineeId, currentTapsEnabled).draftId }
+        { nomineeId ->
+            val pickNow = currentPick
+            if (pickNow.tapEffect(nomineeId, currentTapsEnabled) == PickTapEffect.REMOVE_SUBMITTED) {
+                showRemoveDialog = true
+            } else {
+                draftId = pickNow.onTap(nomineeId, currentTapsEnabled).draftId
+            }
+        }
+    }
+
+    if (showRemoveDialog) {
+        RemoveSubmittedPickDialog(
+            categoryName = category.name,
+            onConfirm = {
+                showRemoveDialog = false
+                onRemoveVote()
+            },
+            onDismiss = { showRemoveDialog = false }
+        )
     }
 
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -485,6 +512,40 @@ private fun CategoryBottomSheet(
             modifier = Modifier.fillMaxHeight(0.95f)
         )
     }
+}
+
+/** Asks before removing the submitted pick for a category. The same wording as iOS. */
+@Composable
+internal fun RemoveSubmittedPickDialog(
+    categoryName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(RemovePickDialogText.TITLE) },
+        text = { Text(RemovePickDialogText.message(categoryName)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(RemovePickDialogText.CONFIRM, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(RemovePickDialogText.CANCEL)
+            }
+        }
+    )
+}
+
+/** Text of [RemoveSubmittedPickDialog], shared with its tests. */
+internal object RemovePickDialogText {
+    const val TITLE = "Remove your pick?"
+    const val CONFIRM = "Remove"
+    const val CANCEL = "Cancel"
+    fun message(categoryName: String): String =
+        "Your pick for $categoryName will be removed from all your competitions for this " +
+            "ceremony. You can pick again until voting closes."
 }
 
 /** Voting is open in the sheet only if the category is unlocked, undecided and the user can vote. */

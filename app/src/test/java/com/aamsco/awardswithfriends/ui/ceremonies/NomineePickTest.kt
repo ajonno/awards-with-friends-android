@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The pick and unpick rules for the nominee poster grid. The backend has no delete-vote function,
- * so a submitted pick can only be replaced, never removed.
+ * The pick and unpick rules for the nominee poster grid. A submitted pick is replaced by submitting
+ * another nominee, and removed only through the backend's removeCeremonyVote after the user confirms.
  */
 class NomineePickTest {
 
@@ -60,11 +60,20 @@ class NomineePickTest {
     }
 
     @Test
-    fun `tapping the submitted pick itself does nothing`() {
+    fun `tapping the submitted pick itself asks to remove it`() {
         val pick = NomineePick(submittedId = "s")
-        assertEquals(PickTapEffect.NONE, pick.tapEffect("s", open))
+        assertEquals(PickTapEffect.REMOVE_SUBMITTED, pick.tapEffect("s", open))
         assertEquals(pick, pick.onTap("s", open))
         assertEquals("s", pick.onTap("s", open).selectedId)
+    }
+
+    @Test
+    fun `tapping the submitted pick asks to remove it and leaves the selection alone`() {
+        val pick = NomineePick(submittedId = "s")
+        assertEquals(PickTapEffect.REMOVE_SUBMITTED, pick.tapEffect("s", open))
+        assertEquals(pick, pick.onTap("s", open))
+        assertEquals("s", pick.onTap("s", open).selectedId)
+        assertFalse(pick.onTap("s", open).hasChanges)
     }
 
     @Test
@@ -92,6 +101,14 @@ class NomineePickTest {
         val back = pick.onTap("s", open)
         assertEquals("s", back.selectedId)
         assertFalse(back.hasChanges)
+    }
+
+    @Test
+    fun `a submitted pick under a draft is reselected, not removed`() {
+        val pick = NomineePick(submittedId = "s", rawDraftId = "d")
+        assertEquals(PickTapEffect.SELECT, pick.tapEffect("s", open))
+        assertEquals("s", pick.onTap("s", open).selectedId)
+        assertEquals(PickTapEffect.REVERT_TO_SUBMITTED, pick.tapEffect("d", open))
     }
 
     @Test
@@ -135,6 +152,11 @@ class NomineePickTest {
         assertEquals(draft, draft.onTap("a", closed))
     }
 
+    @Test
+    fun `removing the submitted pick never happens while voting is closed`() {
+        assertEquals(PickTapEffect.NONE, NomineePick(submittedId = "s").tapEffect("s", closed))
+    }
+
     // --- Live vote changes ---
 
     @Test
@@ -144,8 +166,8 @@ class NomineePickTest {
         assertEquals("a", confirmed.selectedId)
         assertNull(confirmed.draftId)
         assertFalse(confirmed.hasChanges)
-        // After confirmation, tapping it does nothing (it is now the submitted pick).
-        assertEquals(PickTapEffect.NONE, confirmed.tapEffect("a", open))
+        // After confirmation, tapping it asks to remove it (it is now the submitted pick).
+        assertEquals(PickTapEffect.REMOVE_SUBMITTED, confirmed.tapEffect("a", open))
     }
 
     @Test
@@ -171,7 +193,7 @@ class NomineePickTest {
         val pick = NomineePick(submittedId = "s", rawDraftId = "s")
         assertNull(pick.draftId)
         assertFalse(pick.hasChanges)
-        assertEquals(PickTapEffect.NONE, pick.tapEffect("s", open))
+        assertEquals(PickTapEffect.REMOVE_SUBMITTED, pick.tapEffect("s", open))
     }
 
     // --- What is drawn as the pick ---

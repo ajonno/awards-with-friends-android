@@ -14,19 +14,25 @@ enum class PickTapEffect {
     /** The tapped nominee is a new pick made over a submitted pick: the submitted pick returns. */
     REVERT_TO_SUBMITTED,
 
-    /** Nothing happens: voting is closed, or the tapped nominee is the submitted pick itself. */
+    /**
+     * The tapped nominee is the submitted pick itself: the sheet asks to remove it, and the
+     * backend (`removeCeremonyVote`) deletes it once the user confirms. The draft is untouched.
+     */
+    REMOVE_SUBMITTED,
+
+    /** Nothing happens: voting is closed. */
     NONE
 }
 
 /**
  * The user's pick in one category, as a submitted vote plus at most one unsubmitted draft.
  *
- * The backend has no delete-vote function and clients may not delete votes, so a submitted pick
- * can be replaced (by submitting another nominee through the existing vote call) but never
- * removed. These rules keep the sheet inside that limit:
+ * Clients may not write votes directly. A submitted pick is replaced by submitting another
+ * nominee (`castCeremonyVote`) and removed only through `removeCeremonyVote`, after the user
+ * confirms. The tap rules:
  * - an unsubmitted pick is removed by tapping it again;
  * - a new pick made over a submitted pick reverts to the submitted pick when tapped again;
- * - tapping the submitted pick itself does nothing.
+ * - tapping the submitted pick itself asks to remove it ([PickTapEffect.REMOVE_SUBMITTED]).
  *
  * Only [draftId] is local state; [submittedId] always comes from the live vote, so a vote that
  * arrives or changes while the sheet is open is picked up without resetting the draft.
@@ -53,7 +59,7 @@ data class NomineePick(
     fun tapEffect(nomineeId: String, votingEnabled: Boolean): PickTapEffect = when {
         !votingEnabled -> PickTapEffect.NONE
         nomineeId != selectedId -> PickTapEffect.SELECT
-        draftId == null -> PickTapEffect.NONE // the submitted pick itself
+        draftId == null -> PickTapEffect.REMOVE_SUBMITTED // the submitted pick itself
         submittedId == null -> PickTapEffect.REMOVE_PICK
         else -> PickTapEffect.REVERT_TO_SUBMITTED
     }
@@ -62,7 +68,9 @@ data class NomineePick(
         when (tapEffect(nomineeId, votingEnabled)) {
             PickTapEffect.SELECT -> copy(rawDraftId = nomineeId)
             PickTapEffect.REMOVE_PICK, PickTapEffect.REVERT_TO_SUBMITTED -> copy(rawDraftId = null)
-            PickTapEffect.NONE -> this
+            // Removing the submitted pick needs the user's confirmation and a backend call, so the
+            // tap itself changes nothing here; the sheet shows the confirmation.
+            PickTapEffect.REMOVE_SUBMITTED, PickTapEffect.NONE -> this
         }
 
     /** The same draft against a newer submitted vote. A draft equal to the new vote is dropped. */

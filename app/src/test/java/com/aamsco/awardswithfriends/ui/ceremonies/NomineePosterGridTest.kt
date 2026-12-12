@@ -202,13 +202,15 @@ class NomineePosterGridTest {
     }
 
     @Test
-    fun submittedPick_isSelected_andTappingItDoesNothing() {
+    fun submittedPick_isSelected_andTappingItOffersRemoval() {
         var latest: NomineePick? = null
         setSheet(openCategory, submittedId = "n2", onPick = { latest = it })
         assertTrue(isSelected("Paper Harbour"))
         assertEquals(NomineePosterA11y.STATE_SELECTED, stateOf("Paper Harbour"))
-        // No click action at all, so TalkBack does not offer a tap that would do nothing.
-        assertNull(tile("Paper Harbour").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
+        // The tap asks before removing the submitted pick, so TalkBack offers it with its own label.
+        assertEquals(NomineePosterA11y.ACTION_REMOVE_SUBMITTED, clickLabel("Paper Harbour"))
+        // The tap itself leaves the pick as it is; the sheet's dialog does the removing.
+        tapTile("Paper Harbour")
         composeRule.onNodeWithText("Update Prediction").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.Disabled, Unit)
         )

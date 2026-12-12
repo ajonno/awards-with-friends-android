@@ -74,4 +74,12 @@ class CeremonyRepository @Inject constructor(
     ) {
         cloudFunctionsDataSource.castCeremonyVote(ceremonyYear, categoryId, nomineeId)
     }
+
+    /** Removes the user's submitted pick for a category. Removing a pick that is already gone succeeds. */
+    suspend fun removeCeremonyVote(
+        ceremonyYear: String,
+        categoryId: String
+    ) {
+        cloudFunctionsDataSource.removeCeremonyVote(ceremonyYear, categoryId)
+    }
 }

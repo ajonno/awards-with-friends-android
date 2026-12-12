@@ -178,6 +178,32 @@ class CeremonyDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Removes the submitted pick for [categoryId], then calls [onSuccess] once Firestore shows it
+     * gone (or after 5 seconds, since the backend call already succeeded). [CeremonyDetailUiState.isVoting]
+     * stays true throughout, so taps are ignored until the removal is confirmed.
+     */
+    fun removeCeremonyVote(categoryId: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isVoting = true, error = null) }
+            try {
+                ceremonyRepository.removeCeremonyVote(ceremonyYear, categoryId)
+
+                withTimeoutOrNull(5000L) {
+                    ceremonyRepository.categoryVoteFlow(ceremonyYear, event, categoryId)
+                        .first { vote -> vote == null }
+                }
+
+                // Drop the vote locally straight away; the live votes listener agrees shortly after.
+                _uiState.update { state -> state.copy(votes = state.votes - categoryId, isVoting = false) }
+
+                onSuccess()
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isVoting = false, error = e.message) }
+            }
+        }
+    }
+
     fun clearVoteSuccess() {
         _uiState.update { it.copy(voteSuccess = false) }
     }

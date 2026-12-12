@@ -91,6 +91,21 @@ class CloudFunctionsDataSource @Inject constructor(
             .await()
     }
 
+    /** Removes the user's submitted pick for a category, in every competition for the ceremony. */
+    suspend fun removeCeremonyVote(
+        ceremonyYear: String,
+        categoryId: String
+    ) {
+        val data = hashMapOf(
+            "ceremonyYear" to ceremonyYear,
+            "categoryId" to categoryId
+        )
+        functions
+            .getHttpsCallable("removeCeremonyVote")
+            .call(data)
+            .await()
+    }
+
     suspend fun updateFcmToken(token: String) {
         val data = hashMapOf(
             "token" to token

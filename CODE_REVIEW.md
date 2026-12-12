@@ -100,7 +100,10 @@ since then change only this file and `docs/`.
   icon behind each poster). The pick has a 4 dp green border and a 28 dp tick (`#30D158` dark,
   `#1F9D45` light), and no pick shows once a winner is announced. Tapping the pick again removes
   an unsubmitted pick, or goes back to the submitted pick when one exists; tapping the submitted
-  pick does nothing. Votes still go only through `castCeremonyVote`; no delete call was added. The
+  pick did nothing, since votes went only through `castCeremonyVote`. *Since 12 Dec 2026 (branch
+  `feature/remove-ceremony-vote`):* that tap shows "Remove your pick?" (`RemoveSubmittedPickDialog`),
+  and "Remove" calls the new backend `removeCeremonyVote` (DEV only so far; it must reach PROD before
+  this ships) through `CeremonyDetailViewModel.removeCeremonyVote`, then closes the sheet. The
   rules are in `NomineePick.kt` (23 tests) and the grid has 15 Robolectric tests. Robolectric
   4.18.1, androidx.test core and the Compose test library were added to unit tests.
 - `e51cda9` fixes what review of `a92e56b` found (below), and `d9d1f9a` lets the grid tests run

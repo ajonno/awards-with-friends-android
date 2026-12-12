@@ -101,6 +101,7 @@ object NomineePosterA11y {
     const val ACTION_PICK = "Pick this nominee"
     const val ACTION_REMOVE_PICK = "Remove your pick"
     const val ACTION_REVERT = "Remove your pick and go back to your submitted pick"
+    const val ACTION_REMOVE_SUBMITTED = "Remove your submitted pick"
     fun playTrailer(title: String) = "Play trailer for $title"
 }
 
@@ -158,6 +159,7 @@ fun NomineePosterTile(
         PickTapEffect.SELECT -> NomineePosterA11y.ACTION_PICK
         PickTapEffect.REMOVE_PICK -> NomineePosterA11y.ACTION_REMOVE_PICK
         PickTapEffect.REVERT_TO_SUBMITTED -> NomineePosterA11y.ACTION_REVERT
+        PickTapEffect.REMOVE_SUBMITTED -> NomineePosterA11y.ACTION_REMOVE_SUBMITTED
         PickTapEffect.NONE -> null
     }
 
