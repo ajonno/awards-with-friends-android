@@ -586,11 +586,11 @@ internal fun CategorySheetContent(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = Color(0xFFFF9800)
+                            tint = lockedOrange()
                         )
                         Text(
                             text = "Voting is locked for this category",
-                            color = Color(0xFFFF9800)
+                            color = lockedOrange()
                         )
                     }
                 }

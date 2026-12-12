@@ -3052,6 +3052,20 @@ review and the orchestrator's device run.
     should keep the gold fill and icon.
   - **Fix**: use a darker gold and orange for text in light theme (for example `#8A6D00` and
     `#B35C00`), and put the theme colours in `Color.kt` (L9).
+  - **Status (12 Dec 2026):** fixed.
+    - `Color.kt` now holds `WinnerGold` (`#FFD700`), `WinnerGoldTextLight` (`#7A5F00`), `LockedOrange`
+      (`#FF9800`) and `LockedOrangeLight` (`#A35200`). They are darker than the suggested shades:
+      `#B35C00` is about 4.3:1 on the sheet's default `surfaceContainerLow`, so it fails.
+    - `winnerGoldText()` and `lockedOrange()` (`NomineePosterTile.kt`) pick the colour by theme, the
+      same way `pickGreen()` does. The tile's "Winner" text and the sheet's locked banner (icon and
+      text) use them.
+    - The gold fills and trophy icons keep `WinnerGold`.
+    - Tests: `StatusTextContrastTest` (6) checks at least 4.5:1 against the sheet, surface and
+      background in both themes, with the badge drawn over the winner tile's tint.
+      `StatusTextColorsTest` (2) checks the theme switch.
+    - Results: 275 unit tests pass in all four variants, and lint has 0 errors.
+    - Still open under L9: the ceremony screen's orange "join" prompt text (`CeremonyDetailScreen.kt:211-216`)
+      and the other literal gold and orange icon tints.
 
 ---
 
@@ -3061,7 +3075,7 @@ review and the orchestrator's device run.
 - Run the poster grid on a device in light and dark theme before release; it was only rendered
   under Robolectric. When the iOS branch is pushed, compare the column width, spacing and poster
   ratio with it.
-- Fix the light-theme contrast of "Winner" and the locked banner (L82), with L9.
+- ~~Fix the light-theme contrast of "Winner" and the locked banner (L82)~~ Done 12 Dec. The rest of L9 is still open.
 - Add failed-load and empty-URL poster tests (L80).
 
 *Added 10 Dec (release 1.5.0):*

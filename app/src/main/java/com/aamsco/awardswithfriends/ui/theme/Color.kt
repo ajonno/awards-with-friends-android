@@ -42,3 +42,11 @@ val TextTertiaryLight = Color(0xFF94A3B8)
 // Matches the iOS poster grid. Only used for the pick; other greens keep their meanings.
 val PickGreenDark = Color(0xFF30D158)
 val PickGreenLight = Color(0xFF1F9D45)
+
+// Winner gold and the locked orange. The bright colours pass as text on dark backgrounds, but on
+// light ones they are about 1.2:1 (gold on its tinted badge) and 2:1 (orange), so text in light
+// theme uses darker shades that pass WCAG AA (4.5:1). Gold fills and trophy icons keep WinnerGold.
+val WinnerGold = Color(0xFFFFD700)
+val WinnerGoldTextLight = Color(0xFF7A5F00)
+val LockedOrange = Color(0xFFFF9800)
+val LockedOrangeLight = Color(0xFFA35200)

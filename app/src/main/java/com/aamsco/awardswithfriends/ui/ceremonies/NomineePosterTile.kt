@@ -49,8 +49,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.aamsco.awardswithfriends.data.model.Nominee
+import com.aamsco.awardswithfriends.ui.theme.LockedOrange
+import com.aamsco.awardswithfriends.ui.theme.LockedOrangeLight
 import com.aamsco.awardswithfriends.ui.theme.PickGreenDark
 import com.aamsco.awardswithfriends.ui.theme.PickGreenLight
+import com.aamsco.awardswithfriends.ui.theme.WinnerGold
+import com.aamsco.awardswithfriends.ui.theme.WinnerGoldTextLight
 
 /**
  * Sizes for the nominee poster grid, kept together so they can be matched against the iOS grid
@@ -94,7 +98,17 @@ fun pickGreen(): Color =
 private fun pickBadgeTickColor(): Color =
     if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.Black else Color.White
 
-private val WinnerGold = Color(0xFFFFD700)
+/** The colour of "Winner" text: [WinnerGold] on dark, the darker [WinnerGoldTextLight] on light. */
+@Composable
+@ReadOnlyComposable
+internal fun winnerGoldText(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) WinnerGold else WinnerGoldTextLight
+
+/** The colour of the locked banner's icon and text: [LockedOrange] on dark, [LockedOrangeLight] on light. */
+@Composable
+@ReadOnlyComposable
+internal fun lockedOrange(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) LockedOrange else LockedOrangeLight
 
 /**
  * One nominee in the poster grid: poster, title and subtitle.
@@ -252,7 +266,7 @@ fun NomineePosterTile(
                         text = "Winner",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
-                        color = WinnerGold
+                        color = winnerGoldText()
                     )
                 }
             }
