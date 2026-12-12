@@ -74,6 +74,24 @@ object NomineeGridMetrics {
     val PickBorderWidth = 4.dp
     val PickBadgeSize = 28.dp
     val PickBadgeInset = 6.dp
+
+    /** Trailer button in the poster's bottom corner (the default). */
+    val CornerPlayButtonSize = 32.dp
+    val CornerPlayIconSize = 20.dp
+
+    /** Larger trailer button in the poster's centre, for a ceremony's top film award (as on iOS). */
+    val CenterPlayTouchSize = 56.dp
+    val CenterPlayButtonSize = 48.dp
+    val CenterPlayIconSize = 30.dp
+}
+
+/** Where the trailer button sits on a poster. */
+enum class PlayButtonPlacement {
+    /** Bottom-right corner (default). */
+    CORNER,
+
+    /** Centre of the poster, larger. Used for Best Picture categories ([BestPictureCategory]). */
+    CENTER
 }
 
 /** Accessibility wording for the poster tiles, shared with tests. */
@@ -127,7 +145,8 @@ fun NomineePosterTile(
     placeholderIsPerson: Boolean,
     onTap: () -> Unit,
     onPlayTrailer: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playButtonPlacement: PlayButtonPlacement = PlayButtonPlacement.CORNER
 ) {
     val posterShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius)
     val tileShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius + 4.dp)
@@ -202,13 +221,23 @@ fun NomineePosterTile(
             }
 
             if (onPlayTrailer != null) {
+                val centred = playButtonPlacement == PlayButtonPlacement.CENTER
                 IconButton(
                     onClick = onPlayTrailer,
-                    modifier = Modifier.align(Alignment.BottomEnd)
+                    modifier = if (centred) {
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(NomineeGridMetrics.CenterPlayTouchSize)
+                    } else {
+                        Modifier.align(Alignment.BottomEnd)
+                    }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(
+                                if (centred) NomineeGridMetrics.CenterPlayButtonSize
+                                else NomineeGridMetrics.CornerPlayButtonSize
+                            )
                             .background(Color.Black.copy(alpha = 0.6f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -216,7 +245,10 @@ fun NomineePosterTile(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = NomineePosterA11y.playTrailer(nominee.title),
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(
+                                if (centred) NomineeGridMetrics.CenterPlayIconSize
+                                else NomineeGridMetrics.CornerPlayIconSize
+                            )
                         )
                     }
                 }

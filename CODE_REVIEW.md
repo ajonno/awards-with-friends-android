@@ -148,6 +148,22 @@ Results:
   is worse), L22, L29, L32, L60.
 - New: L80-L82.
 
+*12 Dec 2026 (device testing).* The grid ran on a real Samsung (SM-A217F) against DEV. The user
+checked it in light and dark theme and found one gap: the centred Best Picture trailer button iOS
+has (`b03c3b3`) was missing. Changes since:
+- **`BestPictureCategory`**: ported from iOS. A larger trailer button (48 dp in a 56 dp touch target)
+  is now centred on posters in the ceremony's top film award ("Best Picture", "Best Motion Picture –
+  Drama" / "– Musical or Comedy", "Best Film"). It matches regardless of case, spacing or dash style.
+  Other categories keep the corner button.
+- **Tap rules on those posters**: a tap on the centre plays the trailer, and a tap anywhere else on
+  the tile still picks, as on iOS. `NomineePosterGridTest` now taps tiles below the poster, because
+  its category is "Best Picture".
+- **Tests added**: `BestPictureCategoryTest` (8, ported from iOS) and
+  `NomineePlayButtonPlacementTest` (7, geometry on the tile and in the sheet).
+- **Light-theme contrast (L82)**: fixed, see L82.
+- **Still differs from iOS**: once voting is closed, iOS plays the trailer when a card with one is
+  tapped (`195207a`). Android only plays it from the button.
+
 **Release review for 1.5.0, 10 Dec 2026 (evening), at `d7fe528`.** Branch
 `feature/release-1.5.0`, cut from `develop` at `c64be86` (which added the year grouping of past
 ceremonies to the work reviewed below):

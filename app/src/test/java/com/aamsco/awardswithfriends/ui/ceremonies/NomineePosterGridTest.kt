@@ -19,18 +19,21 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
@@ -161,6 +164,14 @@ class NomineePosterGridTest {
         return composeRule.onNodeWithTag(nomineeTileTestTag(nominee.id))
     }
 
+    /**
+     * Taps a tile below its poster, on the title. A Best Picture poster has its trailer button in
+     * the centre, which is where performClick() would land.
+     */
+    private fun tapTile(title: String) {
+        tile(title).performTouchInput { click(Offset(centerX, bottom - 8.dp.toPx())) }
+    }
+
     private fun clickLabel(title: String): String? =
         tile(title).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.label
 
@@ -178,13 +189,13 @@ class NomineePosterGridTest {
         assertEquals(NomineePosterA11y.ACTION_PICK, clickLabel("Paper Harbour"))
         assertTrue(!isSelected("Paper Harbour"))
 
-        tile("Paper Harbour").performClick()
+        tapTile("Paper Harbour")
         assertTrue(isSelected("Paper Harbour"))
         assertEquals(NomineePosterA11y.STATE_SELECTED, stateOf("Paper Harbour"))
         assertEquals(NomineePosterA11y.ACTION_REMOVE_PICK, clickLabel("Paper Harbour"))
         composeRule.onNodeWithText("Submit Prediction").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
 
-        tile("Paper Harbour").performClick()
+        tapTile("Paper Harbour")
         assertTrue(!isSelected("Paper Harbour"))
         assertNull(stateOf("Paper Harbour"))
         assertEquals(NomineePosterA11y.ACTION_PICK, clickLabel("Paper Harbour"))
@@ -209,13 +220,13 @@ class NomineePosterGridTest {
         var latest: NomineePick? = null
         setSheet(openCategory, submittedId = "n2", onPick = { latest = it })
 
-        tile("Glass Orchard").performClick()
+        tapTile("Glass Orchard")
         assertTrue(isSelected("Glass Orchard"))
         assertTrue(!isSelected("Paper Harbour"))
         assertEquals(NomineePosterA11y.ACTION_REVERT, clickLabel("Glass Orchard"))
         assertEquals(true, latest?.hasChanges)
 
-        tile("Glass Orchard").performClick()
+        tapTile("Glass Orchard")
         assertTrue(isSelected("Paper Harbour"))
         assertTrue(!isSelected("Glass Orchard"))
         assertEquals(false, latest?.hasChanges)
@@ -252,8 +263,8 @@ class NomineePosterGridTest {
         setSheet(openCategory, submittedId = null, isVoting = true, initialDraft = "n2", onPick = { latest = it })
         assertTrue(isSelected("Paper Harbour"))
         nominees.forEach { assertNull("${it.title} click", clickLabel(it.title)) }
-        tile("Paper Harbour").performClick()
-        tile("Glass Orchard").performClick()
+        tapTile("Paper Harbour")
+        tapTile("Glass Orchard")
         assertEquals("n2", latest?.selectedId)
     }
 

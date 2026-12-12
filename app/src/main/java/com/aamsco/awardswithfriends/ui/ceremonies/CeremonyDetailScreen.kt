@@ -534,6 +534,9 @@ internal fun CategorySheetContent(
     val displayedPickId = pick.displayedPickId(hasWinner = category.hasWinner, votingEnabled = votingEnabled)
     val showSubmitButton = !category.isVotingLocked && !category.hasWinner
     val peopleCategory = remember(category.name) { isPeopleCategory(category.name) }
+    val playButtonPlacement = remember(category.name) {
+        if (BestPictureCategory.matches(category.name)) PlayButtonPlacement.CENTER else PlayButtonPlacement.CORNER
+    }
     val correctNomineeIds = remember(category) { category.resolvedCorrectNomineeIds.toSet() }
     val nomineeKeys = remember(category.nominees) { nomineeGridKeys(category.nominees) }
     val sidePadding = NomineeGridMetrics.ContentPadding
@@ -643,7 +646,8 @@ internal fun CategorySheetContent(
                         placeholderIsPerson = peopleCategory,
                         onTap = { onTapNominee(nominee.id) },
                         onPlayTrailer = trailerId?.let { id -> { onPlayTrailer(id) } },
-                        modifier = Modifier.testTag(nomineeTileTestTag(nominee.id))
+                        modifier = Modifier.testTag(nomineeTileTestTag(nominee.id)),
+                        playButtonPlacement = playButtonPlacement
                     )
                 }
             }
