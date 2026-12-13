@@ -71,7 +71,8 @@ object NomineeGridMetrics {
     const val PosterAspectRatio = 2f / 3f
     val PosterCornerRadius = 10.dp
 
-    val PickBorderWidth = 4.dp
+    /** Thick, so the user's pick stands out at a glance. */
+    val PickBorderWidth = 6.dp
     val PickBadgeSize = 28.dp
     val PickBadgeInset = 6.dp
 
@@ -132,7 +133,7 @@ internal fun lockedOrange(): Color =
 /**
  * One nominee in the poster grid: poster, title and subtitle.
  *
- * - The user's pick has a 4 dp [pickGreen] border and a 28 dp tick badge.
+ * - The user's pick has a 6 dp [pickGreen] border and a 28 dp tick badge.
  * - The winner keeps the existing gold treatment (gold-tinted tile and "Winner" badge).
  * - The whole tile is one accessibility node: "Selected" when picked, "Winner" when it won, and
  *   an action label describing what a tap does. A tap that would do nothing has no action.
