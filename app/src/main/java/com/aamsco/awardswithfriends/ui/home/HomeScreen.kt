@@ -2,9 +2,6 @@ package com.aamsco.awardswithfriends.ui.home
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -106,8 +103,6 @@ fun HomeScreen(
     LaunchedEffect(picksTargets) { viewModel.watchPicks(picksTargets) }
     val activeAwardName = (activeAward as? AwardFilter.Event)?.let { eventName(it.event) }
 
-    var showMenu by remember { mutableStateOf(false) }
-
     // Show error snackbar
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.error) {
@@ -139,59 +134,14 @@ fun HomeScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold
                 )
-
-                Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Create Competition") },
-                            onClick = {
-                                showMenu = false
-                                if (viewModel.canAccessCompetitions()) {
-                                    onNavigateToCreate()
-                                } else {
-                                    onNavigateToPaywall()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Join Competition") },
-                            onClick = {
-                                showMenu = false
-                                if (viewModel.canAccessCompetitions()) {
-                                    onNavigateToJoin()
-                                } else {
-                                    onNavigateToPaywall()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.PersonAdd, contentDescription = null)
-                            }
-                        )
-                    }
-                }
             }
 
             AppUpdateBanner(appUpdateRepository = viewModel.appUpdateRepository)
 
-            // Filter tabs
             if (uiState.competitions.isNotEmpty()) {
-                FilterTabs(
-                    selectedFilter = uiState.filter,
-                    onFilterSelected = { viewModel.setFilter(it) }
+                CompetitionActionBar(
+                    onCreate = { if (viewModel.canAccessCompetitions()) onNavigateToCreate() else onNavigateToPaywall() },
+                    onJoin = { if (viewModel.canAccessCompetitions()) onNavigateToJoin() else onNavigateToPaywall() }
                 )
             }
 
@@ -200,6 +150,14 @@ fun HomeScreen(
                     chips = awardChips,
                     selected = activeAward,
                     onSelect = { viewModel.setAwardFilter(it) }
+                )
+            }
+
+            // Filter tabs
+            if (uiState.competitions.isNotEmpty()) {
+                FilterTabs(
+                    selectedFilter = uiState.filter,
+                    onFilterSelected = { viewModel.setFilter(it) }
                 )
             }
 

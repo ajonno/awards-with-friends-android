@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PersonAdd
@@ -32,6 +33,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,10 +46,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -58,6 +60,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.aamsco.awardswithfriends.data.model.Competition
@@ -101,7 +104,12 @@ fun AwardChipsRow(
                         modifier = Modifier.clearAndSetSemantics {}
                     )
                 },
-                modifier = Modifier.semantics { contentDescription = chip.accessibilityLabel }
+                modifier = Modifier.semantics { contentDescription = chip.accessibilityLabel },
+                // Selected: inverse of the page (charcoal in light, near-white in dark), so it never looks like the blue action buttons.
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.onSurface,
+                    selectedLabelColor = MaterialTheme.colorScheme.surface
+                )
             )
         }
     }
@@ -312,7 +320,6 @@ fun CompetitionAwardRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (isInactive) 0.5f else 1f)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -329,7 +336,7 @@ fun CompetitionAwardRow(
                     text = competition.name,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isInactive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.clearAndSetSemantics {}
                 )
                 Text(
@@ -616,5 +623,90 @@ fun CompetitionsByAwardList(
                 }
             }
         }
+    }
+}
+
+/** "New competition" and "Join with code" side by side under the title; stacked when the font scale is 1.5 or more. */
+@Composable
+fun CompetitionActionBar(
+    onCreate: () -> Unit,
+    onJoin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val stacked = LocalDensity.current.fontScale >= 1.5f
+
+    if (stacked) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CompetitionActionButton(
+                text = "New competition",
+                icon = Icons.Default.Add,
+                onClick = onCreate,
+                containerColor = CompetitionAwardColors.CreateButtonFill,
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth()
+            )
+            CompetitionActionButton(
+                text = "Join with code",
+                icon = Icons.Default.PersonAdd,
+                onClick = onJoin,
+                containerColor = CompetitionAwardColors.inviteFill(),
+                contentColor = CompetitionAwardColors.link(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CompetitionActionButton(
+                text = "New competition",
+                icon = Icons.Default.Add,
+                onClick = onCreate,
+                containerColor = CompetitionAwardColors.CreateButtonFill,
+                contentColor = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            CompetitionActionButton(
+                text = "Join with code",
+                icon = Icons.Default.PersonAdd,
+                onClick = onJoin,
+                containerColor = CompetitionAwardColors.inviteFill(),
+                contentColor = CompetitionAwardColors.link(),
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompetitionActionButton(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
