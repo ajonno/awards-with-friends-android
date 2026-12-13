@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.aamsco.awardswithfriends.data.model.Competition
@@ -43,6 +44,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Checks the Competitions action bar: both buttons work, they sit side by side at normal text size
@@ -136,6 +138,104 @@ class CompetitionActionBarTest {
         render()
         composeRule.onNodeWithText("New competition").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Join with code").assertHeightIsAtLeast(48.dp)
+    }
+
+    /** Renders at [fontScale] and returns the bounds of the "New competition" and "Join with code" buttons. */
+    private fun bounds(fontScale: Float): Pair<DpRect, DpRect> {
+        render(fontScale = fontScale)
+        val create = composeRule.onNodeWithText("New competition").getUnclippedBoundsInRoot()
+        val join = composeRule.onNodeWithText("Join with code").getUnclippedBoundsInRoot()
+        return create to join
+    }
+
+    /**
+     * The buttons are either side by side (same top and height, join to the right of create) or stacked
+     * (join below create, same left and width). Each button must be under 60dp tall, so its label is on one line.
+     */
+    private fun assertTidy(create: DpRect, join: DpRect, label: String) {
+        val sideBySide = join.left >= create.right
+        println("TIDY $label: ${if (sideBySide) "side by side" else "stacked"} create=$create join=$join")
+        val createHeight = (create.bottom - create.top).value
+        val joinHeight = (join.bottom - join.top).value
+        assertTrue("$label: 'New competition' is ${createHeight}dp tall, so its label wrapped", createHeight < 60f)
+        assertTrue("$label: 'Join with code' is ${joinHeight}dp tall, so its label wrapped", joinHeight < 60f)
+        if (sideBySide) {
+            assertTrue(
+                "$label: tops differ, create=$create join=$join",
+                abs(create.top.value - join.top.value) <= 0.5f
+            )
+            assertTrue(
+                "$label: heights differ, create=$create join=$join",
+                abs(createHeight - joinHeight) <= 0.5f
+            )
+        } else {
+            assertTrue(
+                "$label: join is not below create, create=$create join=$join",
+                join.top.value >= create.bottom.value
+            )
+            assertTrue(
+                "$label: lefts differ, create=$create join=$join",
+                abs(create.left.value - join.left.value) <= 0.5f
+            )
+            val createWidth = (create.right - create.left).value
+            val joinWidth = (join.right - join.left).value
+            assertTrue(
+                "$label: widths differ, create=$create join=$join",
+                abs(createWidth - joinWidth) <= 0.5f
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun tidyAt360dpScale1_0() {
+        val (create, join) = bounds(1f)
+        assertTidy(create, join, "360dp scale 1.0")
+        assertEquals(create.top.value, join.top.value, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun tidyAt360dpScale1_15() {
+        val (create, join) = bounds(1.15f)
+        assertTidy(create, join, "360dp scale 1.15")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun tidyAt360dpScale1_3() {
+        val (create, join) = bounds(1.3f)
+        assertTidy(create, join, "360dp scale 1.3")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun tidyAt360dpScale1_45() {
+        val (create, join) = bounds(1.45f)
+        assertTidy(create, join, "360dp scale 1.45")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun tidyAt360dpScale2_0() {
+        val (create, join) = bounds(2f)
+        assertTidy(create, join, "360dp scale 2.0")
+        assertTrue(
+            "360dp scale 2.0: expected stacked, create=$create join=$join",
+            join.top.value >= create.bottom.value
+        )
+    }
+
+    @Test
+    fun tidyAt411dpScale1_15() {
+        val (create, join) = bounds(1.15f)
+        assertTidy(create, join, "411dp scale 1.15")
+    }
+
+    @Test
+    fun tidyAt411dpScale1_3() {
+        val (create, join) = bounds(1.3f)
+        assertTidy(create, join, "411dp scale 1.3")
     }
 
     @Test

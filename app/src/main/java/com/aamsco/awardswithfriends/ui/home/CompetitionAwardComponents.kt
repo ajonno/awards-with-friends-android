@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -626,62 +628,67 @@ fun CompetitionsByAwardList(
     }
 }
 
-/** "New competition" and "Join with code" side by side under the title; stacked when the font scale is 1.5 or more. */
+/** "New competition" and "Join with code": side by side when both labels fit on one line in half the width, otherwise stacked. */
 @Composable
 fun CompetitionActionBar(
     onCreate: () -> Unit,
     onJoin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val stacked = LocalDensity.current.fontScale >= 1.5f
-
-    if (stacked) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            CompetitionActionButton(
-                text = "New competition",
-                icon = Icons.Default.Add,
-                onClick = onCreate,
-                containerColor = CompetitionAwardColors.CreateButtonFill,
-                contentColor = Color.White,
-                modifier = Modifier.fillMaxWidth()
-            )
-            CompetitionActionButton(
-                text = "Join with code",
-                icon = Icons.Default.PersonAdd,
-                onClick = onJoin,
-                containerColor = CompetitionAwardColors.inviteFill(),
-                contentColor = CompetitionAwardColors.link(),
-                modifier = Modifier.fillMaxWidth()
-            )
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+    ) {
+        val textMeasurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+        val density = LocalDensity.current
+        val widestLabelPx = listOf("New competition", "Join with code").maxOf { label ->
+            textMeasurer.measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width
         }
-    } else {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            CompetitionActionButton(
-                text = "New competition",
-                icon = Icons.Default.Add,
-                onClick = onCreate,
-                containerColor = CompetitionAwardColors.CreateButtonFill,
-                contentColor = Color.White,
-                modifier = Modifier.weight(1f)
-            )
-            CompetitionActionButton(
-                text = "Join with code",
-                icon = Icons.Default.PersonAdd,
-                onClick = onJoin,
-                containerColor = CompetitionAwardColors.inviteFill(),
-                contentColor = CompetitionAwardColors.link(),
-                modifier = Modifier.weight(1f)
-            )
+        // A button's content: 12dp padding + 18dp icon + 6dp gap + label + 12dp padding.
+        val chromePx = with(density) { (12 + 18 + 6 + 12).dp.roundToPx() }
+        val halfWidthPx = with(density) { ((maxWidth - 10.dp) / 2).toPx() }
+        val stacked = widestLabelPx + chromePx > halfWidthPx
+
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CompetitionActionButton(
+                    text = "New competition",
+                    icon = Icons.Default.Add,
+                    onClick = onCreate,
+                    containerColor = CompetitionAwardColors.CreateButtonFill,
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                CompetitionActionButton(
+                    text = "Join with code",
+                    icon = Icons.Default.PersonAdd,
+                    onClick = onJoin,
+                    containerColor = CompetitionAwardColors.inviteFill(),
+                    contentColor = CompetitionAwardColors.link(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CompetitionActionButton(
+                    text = "New competition",
+                    icon = Icons.Default.Add,
+                    onClick = onCreate,
+                    containerColor = CompetitionAwardColors.CreateButtonFill,
+                    contentColor = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+                CompetitionActionButton(
+                    text = "Join with code",
+                    icon = Icons.Default.PersonAdd,
+                    onClick = onJoin,
+                    containerColor = CompetitionAwardColors.inviteFill(),
+                    contentColor = CompetitionAwardColors.link(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
