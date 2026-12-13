@@ -235,8 +235,8 @@ class NomineePlayButtonPlacementTest {
     private companion object {
         const val TILE = "tile"
 
-        /** The 4 dp padding the tile puts round its poster. */
-        val TILE_PADDING = 4.dp
+        /** The padding the tile puts round its poster. */
+        val TILE_PADDING = NomineeGridMetrics.TilePadding
 
         /**
          * IconButton keeps a 48 dp minimum touch target around its 40 dp target, so a corner button's

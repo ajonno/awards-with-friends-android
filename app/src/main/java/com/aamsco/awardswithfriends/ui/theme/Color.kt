@@ -41,10 +41,14 @@ val TextPrimaryLight = Color(0xFF0F172A)
 val TextSecondaryLight = Color(0xFF475569)
 val TextTertiaryLight = Color(0xFF94A3B8)
 
-// Nominee poster grid: the user's current pick (border and tick badge).
+// Nominee poster grid: the user's pick (green card, poster border and tick badge).
 // Matches the iOS poster grid. Only used for the pick; other greens keep their meanings.
+// Bright, so the pick stands out against the poster (about 6:1 on a dark poster).
 val PickGreenDark = Color(0xFF30D158)
-val PickGreenLight = Color(0xFF1F9D45)
+val PickGreenLight = Color(0xFF34C759)
+
+// Title and subtitle on the light pick card: about 5.7:1 on the card. Dark mode uses PickGreenDark (about 6:1).
+val PickTextLight = Color(0xFF166534)
 
 // Winner gold and the locked orange. The bright colours pass as text on dark backgrounds, but on
 // light ones they are about 1.2:1 (gold on its tinted badge) and 2:1 (orange), so text in light

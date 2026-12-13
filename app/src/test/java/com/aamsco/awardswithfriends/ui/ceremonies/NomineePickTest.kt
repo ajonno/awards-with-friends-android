@@ -241,4 +241,129 @@ class NomineePickTest {
         assertFalse(NomineePick(submittedId = "s").needsDiscardConfirmation(votingEnabled = true))
         assertFalse(NomineePick(submittedId = null).needsDiscardConfirmation(votingEnabled = true))
     }
+
+    // --- Pick card and fading (NomineeTileFade) ---
+
+    @Test
+    fun `gridShowsPick is false without a displayed pick`() {
+        assertFalse(NomineeTileFade.gridShowsPick(null, listOf("a", "b")))
+        assertFalse(NomineeTileFade.gridShowsPick(null, emptyList()))
+    }
+
+    @Test
+    fun `gridShowsPick is false for an id that is not in the grid`() {
+        assertFalse(NomineeTileFade.gridShowsPick("zzz", listOf("a", "b")))
+        assertFalse(NomineeTileFade.gridShowsPick("a", emptyList()))
+    }
+
+    @Test
+    fun `gridShowsPick is true for a nominee in the grid`() {
+        assertTrue(NomineeTileFade.gridShowsPick("b", listOf("a", "b", "c")))
+    }
+
+    @Test
+    fun `isDimmed follows the fade table`() {
+        // Columns: name, isPicked, isWinner, gridShowsPick, expected
+        data class FadeCase(
+            val name: String,
+            val isPicked: Boolean,
+            val isWinner: Boolean,
+            val gridShowsPick: Boolean,
+            val expected: Boolean
+        )
+        val cases = listOf(
+            FadeCase("no pick shown", false, false, false, false),
+            FadeCase("this is the pick", true, false, true, false),
+            FadeCase("another nominee is the pick", false, false, true, true),
+            FadeCase("winner tile while a pick is shown", false, true, true, false),
+            FadeCase("pick that is also the winner", true, true, true, false),
+            FadeCase("winner announced, other tile", false, false, false, false)
+        )
+        for (fade in cases) {
+            assertEquals(
+                fade.name,
+                fade.expected,
+                NomineeTileFade.isDimmed(
+                    isPicked = fade.isPicked,
+                    isWinner = fade.isWinner,
+                    gridShowsPick = fade.gridShowsPick
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `open with a pick fades the other nominees`() {
+        val ids = listOf("a", "b", "c")
+        val winnerId: String? = null
+        val pick = NomineePick(submittedId = null, rawDraftId = "b")
+        val displayed = pick.displayedPickId(hasWinner = false, votingEnabled = true)
+        val shows = NomineeTileFade.gridShowsPick(displayed, ids)
+        val dimmed = ids.filter {
+            NomineeTileFade.isDimmed(isPicked = displayed == it, isWinner = it == winnerId, gridShowsPick = shows)
+        }.toSet()
+        val card = ids.filter { displayed == it && it != winnerId }.toSet()
+        assertEquals(setOf("b"), card)
+        assertEquals(setOf("a", "c"), dimmed)
+    }
+
+    @Test
+    fun `not in a competition fades nothing`() {
+        val ids = listOf("a", "b", "c")
+        val winnerId: String? = null
+        val pick = NomineePick(submittedId = null)
+        val displayed = pick.displayedPickId(hasWinner = false, votingEnabled = false)
+        val shows = NomineeTileFade.gridShowsPick(displayed, ids)
+        val dimmed = ids.filter {
+            NomineeTileFade.isDimmed(isPicked = displayed == it, isWinner = it == winnerId, gridShowsPick = shows)
+        }.toSet()
+        val card = ids.filter { displayed == it && it != winnerId }.toSet()
+        assertEquals(emptySet<String>(), card)
+        assertEquals(emptySet<String>(), dimmed)
+    }
+
+    @Test
+    fun `locked shows the submitted pick, not the draft`() {
+        val ids = listOf("a", "b", "c")
+        val winnerId: String? = null
+        val pick = NomineePick(submittedId = "b", rawDraftId = "c")
+        val displayed = pick.displayedPickId(hasWinner = false, votingEnabled = false)
+        val shows = NomineeTileFade.gridShowsPick(displayed, ids)
+        val dimmed = ids.filter {
+            NomineeTileFade.isDimmed(isPicked = displayed == it, isWinner = it == winnerId, gridShowsPick = shows)
+        }.toSet()
+        val card = ids.filter { displayed == it && it != winnerId }.toSet()
+        assertEquals(setOf("b"), card)
+        assertEquals(setOf("a", "c"), dimmed)
+    }
+
+    @Test
+    fun `winner announced fades nothing`() {
+        val ids = listOf("a", "b", "c")
+        val winnerId: String? = "a"
+        val pick = NomineePick(submittedId = "b", rawDraftId = "b")
+        val displayed = pick.displayedPickId(hasWinner = true, votingEnabled = false)
+        val shows = NomineeTileFade.gridShowsPick(displayed, ids)
+        val dimmed = ids.filter {
+            NomineeTileFade.isDimmed(isPicked = displayed == it, isWinner = it == winnerId, gridShowsPick = shows)
+        }.toSet()
+        val card = ids.filter { displayed == it && it != winnerId }.toSet()
+        assertEquals(emptySet<String>(), card)
+        assertEquals(emptySet<String>(), dimmed)
+    }
+
+    @Test
+    fun `a stale pick fades nothing`() {
+        val ids = listOf("a", "b", "c")
+        val winnerId: String? = null
+        val pick = NomineePick(submittedId = null, rawDraftId = "zzz")
+        val displayed = pick.displayedPickId(hasWinner = false, votingEnabled = true)
+        val shows = NomineeTileFade.gridShowsPick(displayed, ids)
+        val dimmed = ids.filter {
+            NomineeTileFade.isDimmed(isPicked = displayed == it, isWinner = it == winnerId, gridShowsPick = shows)
+        }.toSet()
+        val card = ids.filter { displayed == it && it != winnerId }.toSet()
+        assertEquals(emptySet<String>(), card)
+        assertEquals(emptySet<String>(), dimmed)
+    }
 }

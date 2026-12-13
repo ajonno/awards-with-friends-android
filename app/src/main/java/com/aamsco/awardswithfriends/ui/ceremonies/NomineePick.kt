@@ -88,3 +88,20 @@ data class NomineePick(
         else -> selectedId
     }
 }
+
+/**
+ * Fading the other nominees once one is drawn as the pick. Matches iOS `NomineePick.showsPick`
+ * and `NomineePosterCellState.isDimmed`.
+ */
+object NomineeTileFade {
+    /** Whether the grid draws a pick: the displayed pick is one of the category's nominees. A stale id fades nothing. */
+    fun gridShowsPick(displayedPickId: String?, nomineeIds: List<String>): Boolean =
+        displayedPickId != null && displayedPickId in nomineeIds
+
+    /**
+     * Whether a tile fades: the grid shows a pick and this nominee is neither the pick nor a
+     * winner. Only the poster fades and the title turns grey; the tile can still be tapped.
+     */
+    fun isDimmed(isPicked: Boolean, isWinner: Boolean, gridShowsPick: Boolean): Boolean =
+        gridShowsPick && !isPicked && !isWinner
+}

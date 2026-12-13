@@ -1,5 +1,7 @@
 package com.aamsco.awardswithfriends.ui.ceremonies
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,9 +31,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -53,6 +57,7 @@ import com.aamsco.awardswithfriends.ui.theme.LockedOrange
 import com.aamsco.awardswithfriends.ui.theme.LockedOrangeLight
 import com.aamsco.awardswithfriends.ui.theme.PickGreenDark
 import com.aamsco.awardswithfriends.ui.theme.PickGreenLight
+import com.aamsco.awardswithfriends.ui.theme.PickTextLight
 import com.aamsco.awardswithfriends.ui.theme.WinnerGold
 import com.aamsco.awardswithfriends.ui.theme.WinnerGoldTextLight
 
@@ -71,8 +76,19 @@ object NomineeGridMetrics {
     const val PosterAspectRatio = 2f / 3f
     val PosterCornerRadius = 10.dp
 
-    /** Thick, so the user's pick stands out at a glance. */
-    val PickBorderWidth = 6.dp
+    /** The pick's poster border, inside the green pick card. */
+    val PickBorderWidth = 3.dp
+
+    /** The pick card: a [PickCardBorderWidth] green border round the whole tile, over a green tint. */
+    val PickCardBorderWidth = 3.dp
+    const val PickCardFillAlphaLight = 0.16f
+    const val PickCardFillAlphaDark = 0.18f
+
+    /** Padding inside every tile, so the pick card's border clears the poster and all tiles line up. */
+    val TilePadding = 8.dp
+
+    /** Alpha of a faded tile's poster ([NomineeTileFade.isDimmed]). */
+    const val DimmedPosterAlpha = 0.4f
     val PickBadgeSize = 28.dp
     val PickBadgeInset = 6.dp
 
@@ -106,17 +122,32 @@ object NomineePosterA11y {
     fun playTrailer(title: String) = "Play trailer for $title"
 }
 
-/** The pick green for the current theme: `#30D158` on dark, `#1F9D45` on light. */
+/** The pick green for the current theme: `#30D158` on dark, `#34C759` on light. */
 @Composable
 @ReadOnlyComposable
 fun pickGreen(): Color =
     if (MaterialTheme.colorScheme.background.luminance() < 0.5f) PickGreenDark else PickGreenLight
 
-/** The colour of the tick on the pick badge, chosen for contrast against [pickGreen]. */
+/** The tick on the pick badge: black on both greens (about 9.5:1 on light, 10:1 on dark; white is about 2:1). */
 @Composable
 @ReadOnlyComposable
-private fun pickBadgeTickColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.Black else Color.White
+private fun pickBadgeTickColor(): Color = Color.Black
+
+/** The pick card's fill: the pick green at 16% on light, 18% on dark. */
+@Composable
+@ReadOnlyComposable
+private fun pickCardFill(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        PickGreenDark.copy(alpha = NomineeGridMetrics.PickCardFillAlphaDark)
+    } else {
+        PickGreenLight.copy(alpha = NomineeGridMetrics.PickCardFillAlphaLight)
+    }
+
+/** Title and subtitle colour on the pick card: [PickGreenDark] on dark, [PickTextLight] on light. */
+@Composable
+@ReadOnlyComposable
+private fun pickTextColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) PickGreenDark else PickTextLight
 
 /** The colour of "Winner" text: [WinnerGold] on dark, the darker [WinnerGoldTextLight] on light. */
 @Composable
@@ -133,7 +164,10 @@ internal fun lockedOrange(): Color =
 /**
  * One nominee in the poster grid: poster, title and subtitle.
  *
- * - The user's pick has a 6 dp [pickGreen] border and a 28 dp tick badge.
+ * - The user's pick is a green card: a [pickGreen] border round the tile over a green tint, a
+ *   3 dp poster border, a tick badge, and the title and subtitle in [pickTextColor].
+ * - When another nominee is the pick ([isDimmed]), the poster fades to 40% and the title turns
+ *   onSurfaceVariant. The tile can still be tapped.
  * - The winner keeps the existing gold treatment (gold-tinted tile and "Winner" badge).
  * - The whole tile is one accessibility node: "Selected" when picked, "Winner" when it won, and
  *   an action label describing what a tap does. A tap that would do nothing has no action.
@@ -148,11 +182,19 @@ fun NomineePosterTile(
     onTap: () -> Unit,
     onPlayTrailer: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    playButtonPlacement: PlayButtonPlacement = PlayButtonPlacement.CORNER
+    playButtonPlacement: PlayButtonPlacement = PlayButtonPlacement.CORNER,
+    isDimmed: Boolean = false
 ) {
     val posterShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius)
     val tileShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius + 4.dp)
     val green = pickGreen()
+    // The pick card is for the pick only; a winner keeps its gold treatment.
+    val showsPickCard = isPicked && !isWinner
+    val posterAlpha by animateFloatAsState(
+        targetValue = if (isDimmed) NomineeGridMetrics.DimmedPosterAlpha else 1f,
+        animationSpec = tween(durationMillis = 200),
+        label = "posterAlpha"
+    )
     // Two lines keep the grid tidy; at large font scales show the whole text instead.
     val textMaxLines = if (LocalDensity.current.fontScale > 1.3f) Int.MAX_VALUE else 2
 
@@ -171,6 +213,15 @@ fun NomineePosterTile(
                 if (isWinner) Modifier.background(WinnerGold.copy(alpha = 0.1f)) else Modifier
             )
             .then(
+                if (showsPickCard) {
+                    Modifier
+                        .background(pickCardFill())
+                        .border(NomineeGridMetrics.PickCardBorderWidth, green, tileShape)
+                } else {
+                    Modifier
+                }
+            )
+            .then(
                 if (clickLabel != null) {
                     Modifier.clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onTap)
                 } else {
@@ -186,7 +237,7 @@ fun NomineePosterTile(
                     isWinner -> stateDescription = NomineePosterA11y.STATE_WINNER
                 }
             }
-            .padding(4.dp)
+            .padding(NomineeGridMetrics.TilePadding)
     ) {
         Box(
             modifier = Modifier
@@ -197,7 +248,7 @@ fun NomineePosterTile(
                 imageUrl = nominee.imageUrl,
                 placeholderIsPerson = placeholderIsPerson,
                 shape = posterShape,
-                modifier = Modifier.matchParentSize()
+                modifier = Modifier.matchParentSize().alpha(posterAlpha)
             )
 
             if (isPicked) {
@@ -266,7 +317,11 @@ fun NomineePosterTile(
             fontWeight = FontWeight.SemiBold,
             maxLines = textMaxLines,
             overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurface
+            color = when {
+                showsPickCard -> pickTextColor()
+                isDimmed -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> MaterialTheme.colorScheme.onSurface
+            }
         )
         nominee.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
             Text(
@@ -274,7 +329,7 @@ fun NomineePosterTile(
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = textMaxLines,
                 overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (showsPickCard) pickTextColor() else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 

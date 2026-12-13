@@ -445,6 +445,9 @@ internal fun CategorySheetContent(
         if (BestPictureCategory.matches(category.name)) PlayButtonPlacement.CENTER else PlayButtonPlacement.CORNER
     }
     val correctNomineeIds = remember(category) { category.resolvedCorrectNomineeIds.toSet() }
+    val gridShowsPick = remember(displayedPickId, category.nominees) {
+        NomineeTileFade.gridShowsPick(displayedPickId, category.nominees.map { it.id })
+    }
     val nomineeKeys = remember(category.nominees) { nomineeGridKeys(category.nominees) }
     val sidePadding = NomineeGridMetrics.ContentPadding
 
@@ -554,7 +557,12 @@ internal fun CategorySheetContent(
                         onTap = { onTapNominee(nominee.id) },
                         onPlayTrailer = trailerId?.let { id -> { onPlayTrailer(id) } },
                         modifier = Modifier.testTag(nomineeTileTestTag(nominee.id)),
-                        playButtonPlacement = playButtonPlacement
+                        playButtonPlacement = playButtonPlacement,
+                        isDimmed = NomineeTileFade.isDimmed(
+                            isPicked = displayedPickId == nominee.id,
+                            isWinner = nominee.id in correctNomineeIds,
+                            gridShowsPick = gridShowsPick
+                        )
                     )
                 }
             }
