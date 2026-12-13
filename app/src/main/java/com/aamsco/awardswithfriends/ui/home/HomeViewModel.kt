@@ -2,6 +2,7 @@ package com.aamsco.awardswithfriends.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aamsco.awardswithfriends.data.model.Ceremony
 import com.aamsco.awardswithfriends.data.model.Competition
 import com.aamsco.awardswithfriends.data.model.EventTypeData
 import com.aamsco.awardswithfriends.data.repository.AppUpdateRepository
@@ -9,8 +10,10 @@ import com.aamsco.awardswithfriends.data.repository.BillingRepository
 import com.aamsco.awardswithfriends.data.repository.CeremonyRepository
 import com.aamsco.awardswithfriends.data.repository.CompetitionRepository
 import com.aamsco.awardswithfriends.data.repository.ConfigRepository
+import com.aamsco.awardswithfriends.ui.ceremonies.CeremonyYearGrouping
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -26,7 +29,13 @@ data class HomeUiState(
     val filter: CompetitionFilter = CompetitionFilter.ALL,
     val error: String? = null,
     val requiresPayment: Boolean = true,
-    val hasCompetitionsAccess: Boolean = false
+    val hasCompetitionsAccess: Boolean = false,
+    val ceremonies: List<Ceremony> = emptyList(),
+    val awardFilter: AwardFilter = AwardFilter.All,
+    /** Earlier years the user has opened. Survives going into a competition and back; empty on launch. */
+    val expandedYears: Set<Int> = emptySet(),
+    /** Picks progress per ceremony ID, for award cards that link to "Picks". */
+    val picks: Map<String, PicksProgress> = emptyMap()
 )
 
 @HiltViewModel
@@ -48,6 +57,7 @@ class HomeViewModel @Inject constructor(
     init {
         loadCompetitions()
         loadEventTypes()
+        loadCeremonies()
         observeConfig()
         observeBilling()
     }
@@ -92,6 +102,53 @@ class HomeViewModel @Inject constructor(
                         }.toMap())
                     }
                 }
+        }
+    }
+
+    private fun loadCeremonies() {
+        viewModelScope.launch {
+            ceremonyRepository.ceremoniesFlow()
+                .catch { /* keep the last list: cards still show, without dates or links */ }
+                .collect { ceremonies -> _uiState.update { it.copy(ceremonies = ceremonies) } }
+        }
+    }
+
+    fun setAwardFilter(filter: AwardFilter) {
+        _uiState.update { it.copy(awardFilter = filter) }
+    }
+
+    fun toggleYear(year: Int) {
+        _uiState.update { it.copy(expandedYears = CeremonyYearGrouping.toggled(it.expandedYears, year)) }
+    }
+
+    private var picksJob: Job? = null
+    private var watchedPicks: List<AwardCeremony> = emptyList()
+
+    /** Follows the categories and the user's votes for each ceremony in [targets]; replaces any earlier watch. */
+    fun watchPicks(targets: List<AwardCeremony>) {
+        if (targets == watchedPicks) return
+        watchedPicks = targets
+        picksJob?.cancel()
+        if (targets.isEmpty()) {
+            _uiState.update { it.copy(picks = emptyMap()) }
+            return
+        }
+        val flows = targets.map { target ->
+            combine(
+                ceremonyRepository.categoriesFlow(target.year, target.queryEvent)
+                    .map { categories -> categories.filter { !it.isHidden }.map { it.id } },
+                ceremonyRepository.ceremonyVotesFlow(target.year, target.queryEvent)
+                    .map { votes -> votes.keys }
+            ) { categoryIds, votedIds ->
+                target.id to PicksProgress(
+                    picked = CompetitionAwardGrouping.pickedCount(categoryIds, votedIds),
+                    total = categoryIds.size
+                )
+            }.catch { emit(target.id to PicksProgress(null, null)) }
+        }
+        picksJob = viewModelScope.launch {
+            combine(flows) { pairs -> pairs.toMap() }
+                .collect { picks -> _uiState.update { it.copy(picks = picks) } }
         }
     }
 

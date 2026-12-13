@@ -121,6 +121,9 @@ fun MainScreen(
                     },
                     onShowInvite = { competition ->
                         showInviteSheet = competition
+                    },
+                    onNavigateToCeremony = { ceremonyId, ceremonyYear, event ->
+                        backStack.add(CeremonyDetailDestination(ceremonyId, ceremonyYear, event))
                     }
                 )
             }
