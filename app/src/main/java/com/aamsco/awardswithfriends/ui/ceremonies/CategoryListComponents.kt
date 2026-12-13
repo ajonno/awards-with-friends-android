@@ -152,8 +152,9 @@ fun CategoryStatusPill(
     modifier: Modifier = Modifier
 ) {
     val color = categoryToneColor(tone)
-    // The glyph grows with the font scale so it stays in proportion to the label.
-    val iconSize = with(LocalDensity.current) { 16.sp.toDp() }
+    // 18 (larger than the old 16dp row icons), growing with the font scale so it stays in
+    // proportion to the label.
+    val iconSize = with(LocalDensity.current) { 18.sp.toDp() }
     Row(
         modifier
             .clip(RoundedCornerShape(50))
