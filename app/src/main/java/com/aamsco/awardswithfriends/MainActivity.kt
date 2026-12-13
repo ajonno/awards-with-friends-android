@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,6 +37,7 @@ import com.aamsco.awardswithfriends.util.openAppNotificationSettings
 import com.aamsco.awardswithfriends.ui.navigation.AppNavGraph
 import com.aamsco.awardswithfriends.ui.navigation.PushRoute
 import com.aamsco.awardswithfriends.ui.theme.AwardsWithFriendsTheme
+import com.aamsco.awardswithfriends.ui.theme.DevEnvironmentOrange
 import com.aamsco.awardswithfriends.util.NotificationPromptPolicy
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.AndroidEntryPoint
@@ -311,7 +311,9 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Dev builds tint the status bar orange. The tint covers only the status bar inset, which never
- * holds app controls, and has no click handling, so touches pass through to the app.
+ * holds app controls, and has no click handling, so touches pass through to the app. Up to
+ * Android 14 the theme's statusBarColor (also orange in dev) is drawn over it; from Android 15,
+ * which ignores statusBarColor, this is what shows.
  */
 @Composable
 private fun DevEnvironmentTint() {
@@ -319,6 +321,6 @@ private fun DevEnvironmentTint() {
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsTopHeight(WindowInsets.statusBars)
-            .background(Color(0xFFFF6B00))
+            .background(DevEnvironmentOrange)
     )
 }

@@ -2,6 +2,9 @@ package com.aamsco.awardswithfriends.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
+// Dev builds tint the status bar this colour. Black icons on it are about 7:1, white about 2.9:1.
+val DevEnvironmentOrange = Color(0xFFFF6B00)
+
 // Primary - Blue (matches iOS)
 val Blue80 = Color(0xFF93C5FD)  // Light mode on dark surface
 val Blue40 = Color(0xFF3B82F6)  // Primary blue
