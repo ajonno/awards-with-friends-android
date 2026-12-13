@@ -91,4 +91,85 @@ class StatusTextContrastTest {
         assertEquals(Color(0xFFFFD700), WinnerGold)
         assertEquals(Color(0xFFFF9800), LockedOrange)
     }
+
+    // --- Ceremony category list (poster cards) ---
+
+    private val categoryLightTones = listOf(
+        "blue" to StatusBlueLight,
+        "green" to StatusGreenLight,
+        "orange" to LockedOrangeLight,
+        "gold" to WinnerGoldTextLight,
+        "red" to StatusRedLight,
+        "grey" to TextSecondaryLight
+    )
+
+    private val categoryDarkTones = listOf(
+        "blue" to StatusBlueDark,
+        "green" to StatusGreenDark,
+        "orange" to LockedOrange,
+        "gold" to WinnerGold,
+        "red" to StatusRedDark,
+        "grey" to TextSecondary
+    )
+
+    /** Asserts the WCAG contrast of [foreground] on [background] is at least [minimum]. */
+    private fun assertAa(name: String, foreground: Color, background: Color, minimum: Double = 4.5) {
+        val r = contrast(foreground, background)
+        assertTrue(
+            "$name: ${hexOf(foreground)} on ${hexOf(background)} ratio ${"%.2f".format(r)}, need ${"%.2f".format(minimum)}",
+            r >= minimum
+        )
+    }
+
+    @Test
+    fun categoryPillTextPassesAaInLightTheme() {
+        for ((name, tone) in categoryLightTones) {
+            assertAa("$name on card", tone, LightSurface)
+            assertAa("$name on pill", tone, tone.copy(alpha = 0.10f).compositeOver(LightSurface))
+        }
+    }
+
+    @Test
+    fun categoryPillTextPassesAaInDarkTheme() {
+        for ((name, tone) in categoryDarkTones) {
+            assertAa("$name on card", tone, DarkSurfaceVariant)
+            assertAa("$name on pill", tone, tone.copy(alpha = 0.16f).compositeOver(DarkSurfaceVariant))
+        }
+    }
+
+    @Test
+    fun categorySecondaryTextPassesAa() {
+        assertAa("secondary light on page", TextSecondaryLight, LightBackground)
+        assertAa("secondary light on search field", TextSecondaryLight, LightSurfaceVariant)
+        assertAa("secondary dark on page", TextSecondary, DarkBackground)
+        assertAa("secondary dark on card", TextSecondary, DarkSurfaceVariant)
+    }
+
+    @Test
+    fun categoryAccentTextPassesAa() {
+        assertAa("accent light on page", StatusBlueLight, LightBackground)
+        assertAa("accent light on card", StatusBlueLight, LightSurface)
+        assertAa("accent dark on page", StatusBlueDark, DarkBackground)
+        assertAa("accent dark on card", StatusBlueDark, DarkSurfaceVariant)
+    }
+
+    @Test
+    fun categorySelectedChipTextPassesAa() {
+        assertAa("selected chip light", TextPrimaryLight, CategoryChipSelectedLight)
+        assertAa("selected chip dark", TextPrimary, CategoryChipSelectedDark)
+    }
+
+    @Test
+    fun categoryChipOutlineMeetsNonTextContrast() {
+        assertAa("chip outline light", CategoryChipOutline, LightBackground, minimum = 3.0)
+        assertAa("chip outline dark", CategoryChipOutline, DarkBackground, minimum = 3.0)
+    }
+
+    @Test
+    fun categoryPosterTilesPassAaWithWhiteLetter() {
+        assertEquals(8, CategoryPosterTileColors.size)
+        for (tile in CategoryPosterTileColors) {
+            assertAa("tile", Color.White, tile)
+        }
+    }
 }

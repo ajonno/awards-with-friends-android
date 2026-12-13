@@ -1,7 +1,6 @@
 package com.aamsco.awardswithfriends.ui.ceremonies
 
 import android.content.Intent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -51,6 +50,17 @@ fun CeremonyDetailScreen(
     // Hold the id, not the Category, so the open sheet follows live changes (lock, winner).
     var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedCategory = selectedCategoryId?.let { id -> uiState.categories.find { it.id == id } }
+    // Category list search and filter (kept across rotation).
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var listFilterName by rememberSaveable { mutableStateOf(CategoryListFilter.ALL.name) }
+    val listFilter = CategoryListFilter.entries.firstOrNull { it.name == listFilterName } ?: CategoryListFilter.ALL
+    val listContext = CategoryListContext(
+        inCompetition = uiState.hasAnyCompetition,
+        canVote = uiState.openCompetitionCount > 0
+    )
+    val listItems = remember(uiState.categories, activeVotes) {
+        uiState.categories.map { it.toListItem(activeVotes[it.id]?.nomineeId) }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -111,12 +121,12 @@ fun CeremonyDetailScreen(
                     Column {
                         Text(
                             text = uiState.ceremony?.name ?: "Loading...",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleLarge
                         )
                         if (uiState.categories.isNotEmpty()) {
                             Text(
-                                text = "${uiState.categories.size} categories",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = CategoryListLogic.headerSubtitle(listItems, listContext),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -175,234 +185,70 @@ fun CeremonyDetailScreen(
                 }
             }
             else -> {
+                val visibleItems = CategoryListLogic.visibleItems(listItems, listFilter, searchQuery, listContext)
+                val visibleFilters = CategoryListLogic.visibleFilters(listItems, listFilter, listContext)
+                val filterCounts = CategoryListFilter.entries.associateWith { CategoryListLogic.count(it, listItems, listContext) }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Competition prompt section
-                    item {
-                        CompetitionPromptCard(
-                            openCompetitionCount = uiState.openCompetitionCount,
-                            onClick = onNavigateToCompetitions
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    // Categories list
-                    items(
-                        items = uiState.categories,
-                        key = { it.id }
-                    ) { category ->
-                        CategoryRow(
-                            category = category,
-                            vote = activeVotes[category.id],
-                            onClick = { selectedCategoryId = category.id }
+                    item(key = "search") {
+                        CategorySearchField(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompetitionPromptCard(
-    openCompetitionCount: Int,
-    onClick: () -> Unit
-) {
-    val hasActiveCompetitions = openCompetitionCount > 0
-    val iconTint = if (hasActiveCompetitions) Color(0xFF2196F3) else Color(0xFFFF9800) // Blue or Orange
-    val textColor = if (hasActiveCompetitions) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        Color(0xFFFF9800) // Orange for "join" prompt
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Groups,
-                contentDescription = null,
-                tint = iconTint
-            )
-            Text(
-                text = if (hasActiveCompetitions) {
-                    "You can vote in $openCompetitionCount active ${if (openCompetitionCount == 1) "competition" else "competitions"}"
-                } else {
-                    "Join a competition to vote on awards!"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = textColor,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun CategoryRow(
-    category: Category,
-    vote: Vote?,
-    onClick: () -> Unit
-) {
-    // Find the nominee for the vote
-    val votedNominee = vote?.let { v ->
-        category.nominees.find { it.id == v.nomineeId }
-    }
-    val votedNomineeName = votedNominee?.title
-    val votedNomineeSubtitle = votedNominee?.subtitle
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = category.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Show vote status or nominee count
-                if (votedNomineeName != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Your pick: $votedNomineeName",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                    item(key = "filters") {
+                        CategoryFilterChips(
+                            filters = visibleFilters,
+                            counts = filterCounts,
+                            selected = listFilter,
+                            onSelect = { listFilterName = it.name }
                         )
                     }
-                    // Show movie name if available
-                    if (votedNomineeSubtitle != null) {
-                        Text(
-                            text = votedNomineeSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 20.dp) // Align with text above
-                        )
+                    item(key = "summary") {
+                        if (listContext.inCompetition) {
+                            CategoryProgressCard(
+                                summary = CategoryListSummary.from(listItems, listContext),
+                                linkText = CategoryListLogic.competitionLinkText(uiState.openCompetitionCount),
+                                onLinkClick = onNavigateToCompetitions,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        } else {
+                            CategoryJoinCompetitionCard(
+                                onClick = onNavigateToCompetitions,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
-                } else {
-                    Text(
-                        text = "${category.nominees.size} nominees",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Winner info
-                category.winner?.let { winner ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.EmojiEvents,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = Color(0xFFFFD700) // Gold
-                        )
-                        Text(
-                            text = "Winner: ${winner.title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4CAF50) // Green
-                        )
+                    if (visibleItems.isEmpty()) {
+                        item(key = "empty") {
+                            CategoryListEmptyState(
+                                title = CategoryListLogic.emptyTitle(searchQuery, listFilter),
+                                message = CategoryListLogic.emptyMessage(searchQuery, listFilter),
+                                onShowAll = {
+                                    searchQuery = ""
+                                    listFilterName = CategoryListFilter.ALL.name
+                                }
+                            )
+                        }
+                    } else {
+                        items(
+                            items = visibleItems,
+                            key = { it.id }
+                        ) { item ->
+                            CategoryCardRow(
+                                state = CategoryRowState.from(item, listContext),
+                                onClick = { selectedCategoryId = item.id },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
                 }
-            }
-
-            // Status icons
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (category.isVotingLocked) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Voting locked",
-                        modifier = Modifier.size(16.dp),
-                        tint = Color(0xFFFF9800) // Orange
-                    )
-                }
-
-                if (category.hasWinner) {
-                    Icon(
-                        imageVector = Icons.Default.EmojiEvents,
-                        contentDescription = "Winner announced",
-                        modifier = Modifier.size(16.dp),
-                        tint = Color(0xFFFFD700) // Gold
-                    )
-                }
-
-                // Vote status indicator
-                if (vote != null) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Voted",
-                        modifier = Modifier.size(16.dp),
-                        tint = Color(0xFF4CAF50) // Green
-                    )
-                } else if (category.isVotingLocked) {
-                    Icon(
-                        imageVector = Icons.Default.Cancel,
-                        contentDescription = "Not voted",
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.Gray
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.RadioButtonUnchecked,
-                        contentDescription = "Not voted yet",
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.Gray
-                    )
-                }
-
-                Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }

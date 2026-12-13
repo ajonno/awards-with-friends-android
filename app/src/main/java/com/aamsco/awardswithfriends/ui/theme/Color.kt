@@ -50,3 +50,23 @@ val WinnerGold = Color(0xFFFFD700)
 val WinnerGoldTextLight = Color(0xFF7A5F00)
 val LockedOrange = Color(0xFFFF9800)
 val LockedOrangeLight = Color(0xFFA35200)
+
+// Ceremony category list (poster cards). Text colours pass WCAG AA (4.5:1) on the card and on
+// the status pill's tint in their theme. Orange and gold reuse LockedOrange* and WinnerGold*.
+val StatusBlueLight = Color(0xFF1D4ED8)
+val StatusBlueDark = Color(0xFF93C5FD)
+val StatusGreenLight = Color(0xFF1B7A36)
+val StatusGreenDark = Color(0xFF30D158)
+val StatusRedLight = Color(0xFFC0262D)
+val StatusRedDark = Color(0xFFFF6B6B)
+val CategoryCardBorderLight = Color(0xFFE2E8F0)
+val CategoryChipOutline = Color(0xFF64748B)
+val CategoryChipSelectedLight = Color(0xFFDBE7FE)
+val CategoryChipSelectedDark = Color(0xFF2E3A55)
+val CategoryTrackDark = Color(0xFF2E2E40)  // progress bar track; light uses CategoryCardBorderLight
+
+// Letter tiles for a nominee with no image. White text passes AA on every one.
+val CategoryPosterTileColors = listOf(
+    Color(0xFF3D3B8E), Color(0xFF7A2E3B), Color(0xFF2F5D50), Color(0xFF8A5A1F),
+    Color(0xFF3E4A61), Color(0xFF5B2C6F), Color(0xFF1F4E79), Color(0xFF6B3E26)
+)
