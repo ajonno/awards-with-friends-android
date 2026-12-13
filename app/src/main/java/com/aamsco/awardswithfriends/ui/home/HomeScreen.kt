@@ -1,12 +1,7 @@
 package com.aamsco.awardswithfriends.ui.home
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,9 +10,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.aamsco.awardswithfriends.data.model.CeremonyStatus
 import com.aamsco.awardswithfriends.data.model.Competition
 import com.aamsco.awardswithfriends.ui.components.AppUpdateBanner
-import com.aamsco.awardswithfriends.ui.components.CompetitionCard
+import java.time.Instant
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,6 +26,7 @@ fun HomeScreen(
     onNavigateToJoin: () -> Unit,
     onNavigateToPaywall: () -> Unit,
     onShowInvite: (Competition) -> Unit,
+    onNavigateToCeremony: (ceremonyId: String, ceremonyYear: String, event: String?) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
@@ -48,7 +47,61 @@ fun HomeScreen(
         }
     }
 
-    var showMenu by remember { mutableStateOf(false) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose { }
+    }
+
+    val eventTypes = uiState.eventTypes
+    val canonicalEvent: (String?) -> String? = { event ->
+        event?.let { eventTypes[it]?.id?.takeIf { id -> id.isNotEmpty() } ?: it }
+    }
+    val eventName: (String?) -> String = { event ->
+        if (event == null) CompetitionAwardGrouping.UNKNOWN_EVENT_NAME
+        else eventTypes[event]?.displayName ?: CompetitionAwardGrouping.UNKNOWN_EVENT_NAME
+    }
+    val awardCeremonies = remember(uiState.ceremonies, eventTypes) {
+        uiState.ceremonies.map { c ->
+            AwardCeremony(
+                id = c.id,
+                event = canonicalEvent(c.event),
+                queryEvent = c.event,
+                year = c.year,
+                date = c.date?.let { Instant.ofEpochSecond(it.seconds, it.nanoseconds.toLong()) },
+                isHidden = c.hidden,
+                isComplete = c.ceremonyStatus == CeremonyStatus.COMPLETED
+            )
+        }
+    }
+    val awardChips = remember(filteredCompetitions, eventTypes) {
+        CompetitionAwardGrouping.chips(filteredCompetitions, { canonicalEvent(it.event) }, eventName)
+    }
+    val activeAward = CompetitionAwardGrouping.effectiveFilter(uiState.awardFilter, awardChips)
+    val sections = remember(filteredCompetitions, awardCeremonies, activeAward, today, eventTypes) {
+        val items = CompetitionAwardGrouping.filter(filteredCompetitions, activeAward) { canonicalEvent(it.event) }
+        val groups = CompetitionAwardGrouping.groups(
+            items = items,
+            ceremonies = awardCeremonies,
+            today = today,
+            keyOf = { AwardKey.of(canonicalEvent(it.event), it.ceremonyYear) },
+            nameOf = eventName
+        )
+        CompetitionAwardGrouping.sections(groups, today)
+    }
+    val picksTargets = remember(sections, today) {
+        (sections.current + sections.previous.flatMap { it.items })
+            .filter { group ->
+                val allInactive = group.items.all {
+                    CompetitionAwardGrouping.statusKind(it.status) == CompetitionStatusKind.INACTIVE
+                }
+                CompetitionAwardGrouping.link(group.ceremony, allInactive, today) == AwardLink.PICKS
+            }
+            .mapNotNull { it.ceremony }
+            .distinctBy { it.id }
+    }
+    LaunchedEffect(picksTargets) { viewModel.watchPicks(picksTargets) }
+    val activeAwardName = (activeAward as? AwardFilter.Event)?.let { eventName(it.event) }
 
     // Show error snackbar
     val snackbarHostState = remember { SnackbarHostState() }
@@ -81,53 +134,24 @@ fun HomeScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold
                 )
-
-                Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Create Competition") },
-                            onClick = {
-                                showMenu = false
-                                if (viewModel.canAccessCompetitions()) {
-                                    onNavigateToCreate()
-                                } else {
-                                    onNavigateToPaywall()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Join Competition") },
-                            onClick = {
-                                showMenu = false
-                                if (viewModel.canAccessCompetitions()) {
-                                    onNavigateToJoin()
-                                } else {
-                                    onNavigateToPaywall()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.PersonAdd, contentDescription = null)
-                            }
-                        )
-                    }
-                }
             }
 
             AppUpdateBanner(appUpdateRepository = viewModel.appUpdateRepository)
+
+            if (uiState.competitions.isNotEmpty()) {
+                CompetitionActionBar(
+                    onCreate = { if (viewModel.canAccessCompetitions()) onNavigateToCreate() else onNavigateToPaywall() },
+                    onJoin = { if (viewModel.canAccessCompetitions()) onNavigateToJoin() else onNavigateToPaywall() }
+                )
+            }
+
+            if (!uiState.isLoading && awardChips.isNotEmpty()) {
+                AwardChipsRow(
+                    chips = awardChips,
+                    selected = activeAward,
+                    onSelect = { viewModel.setAwardFilter(it) }
+                )
+            }
 
             // Filter tabs
             if (uiState.competitions.isNotEmpty()) {
@@ -182,27 +206,26 @@ fun HomeScreen(
                     )
                 }
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(
-                            items = filteredCompetitions,
-                            key = { it.id }
-                        ) { competition ->
-                            CompetitionCard(
-                                competition = competition,
-                                isOwner = viewModel.isOwner(competition),
-                                eventDisplayName = viewModel.getEventDisplayName(competition),
-                                onClick = { onNavigateToCompetition(competition.id) },
-                                onLeaderboardClick = { onNavigateToLeaderboard(competition.id) },
-                                onShareClick = if (viewModel.isOwner(competition)) {
-                                    { onShowInvite(competition) }
-                                } else null
-                            )
+                    CompetitionsByAwardList(
+                        sections = sections,
+                        expandedYears = uiState.expandedYears,
+                        today = today,
+                        currentUserId = viewModel.currentUserId,
+                        emptySeasonTitle = CompetitionAwardGrouping.emptySeasonTitle(sections.currentSeasonYear, activeAwardName),
+                        eventColorOf = { event -> event?.let { eventTypes[it]?.color } },
+                        picksOf = { group -> group.ceremony?.let { uiState.picks[it.id] } },
+                        onToggleYear = { viewModel.toggleYear(it) },
+                        onOpenCeremony = { ceremony -> onNavigateToCeremony(ceremony.id, ceremony.year, ceremony.queryEvent) },
+                        onOpenCompetition = { onNavigateToCompetition(it.id) },
+                        onLeaderboard = { onNavigateToLeaderboard(it.id) },
+                        onInvite = { onShowInvite(it) },
+                        onCreate = {
+                            if (viewModel.canAccessCompetitions()) onNavigateToCreate() else onNavigateToPaywall()
+                        },
+                        onJoin = {
+                            if (viewModel.canAccessCompetitions()) onNavigateToJoin() else onNavigateToPaywall()
                         }
-                    }
+                    )
                 }
             }
         }

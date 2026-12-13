@@ -3,12 +3,14 @@ package com.aamsco.awardswithfriends.data.repository
 import com.aamsco.awardswithfriends.data.model.Category
 import com.aamsco.awardswithfriends.data.model.Ceremony
 import com.aamsco.awardswithfriends.data.model.EventTypeData
+import com.aamsco.awardswithfriends.data.model.EventTypeNames
 import com.aamsco.awardswithfriends.data.model.Nominee
 import com.aamsco.awardswithfriends.data.model.Vote
 import com.aamsco.awardswithfriends.data.source.CloudFunctionsDataSource
 import com.aamsco.awardswithfriends.data.source.FirestoreDataSource
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,6 +26,7 @@ class CeremonyRepository @Inject constructor(
 
     fun eventTypesFlow(): Flow<List<EventTypeData>> {
         return firestoreDataSource.eventTypesFlow()
+            .onEach { EventTypeNames.update(it) }
     }
 
     // ==================== Ceremonies ====================

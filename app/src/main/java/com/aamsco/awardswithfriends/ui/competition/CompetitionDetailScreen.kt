@@ -473,7 +473,7 @@ private fun StatusBadge(status: CompetitionStatus) {
         CompetitionStatus.OPEN -> Triple(
             Color(0xFF4CAF50).copy(alpha = 0.1f),
             Color(0xFF4CAF50),
-            "Open"
+            "Active"
         )
         CompetitionStatus.LOCKED -> Triple(
             Color(0xFFFF9800).copy(alpha = 0.1f),

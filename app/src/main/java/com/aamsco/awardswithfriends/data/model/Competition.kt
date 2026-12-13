@@ -28,7 +28,7 @@ data class Competition(
         get() = CompetitionStatus.fromString(status)
 
     val eventDisplayName: String
-        get() = ceremonyName.ifEmpty { "Unknown Event" }
+        get() = ceremonyName.ifEmpty { EventTypeNames.displayName(event) ?: "Unknown Event" }
 }
 
 enum class CompetitionStatus(val value: String) {

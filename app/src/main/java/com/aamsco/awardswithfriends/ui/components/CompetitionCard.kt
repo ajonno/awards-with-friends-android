@@ -162,7 +162,7 @@ fun CompetitionCard(
 private fun StatusBadge(status: CompetitionStatus) {
     val (text, containerColor, contentColor) = when (status) {
         CompetitionStatus.OPEN -> Triple(
-            "Open",
+            "Active",
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer
         )
