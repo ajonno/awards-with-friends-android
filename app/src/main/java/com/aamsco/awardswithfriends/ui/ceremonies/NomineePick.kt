@@ -105,3 +105,45 @@ object NomineeTileFade {
     fun isDimmed(isPicked: Boolean, isWinner: Boolean, gridShowsPick: Boolean): Boolean =
         gridShowsPick && !isPicked && !isWinner
 }
+
+/** Wording for removing a submitted pick. iOS's `PickRemovalText` uses the same text. */
+object PickRemovalText {
+    /** The subtitle and state description of the tile being removed. */
+    const val REMOVING_SUBTITLE = "Removing your pick"
+
+    /** The sheet's bottom button while the pick is being removed. */
+    const val REMOVING_BUTTON = "Removing your pick…"
+
+    /** The notice once the pick is gone. The sheet stays open. */
+    const val REMOVED_NOTICE = "Pick removed. You can choose another nominee."
+}
+
+/** What the sheet's bottom button shows. */
+sealed interface SubmitButtonContent {
+    /** A spinner, with [label] beside it when there is one. */
+    data class Spinner(val label: String?) : SubmitButtonContent
+
+    /** The button's normal text. */
+    data class Label(val text: String) : SubmitButtonContent
+}
+
+/** Rules for the category sheet around saving and removing a pick. Matches iOS's `PickSheet`. */
+object PickSheet {
+    /**
+     * The bottom button: "Removing your pick…" with a spinner while removing, a spinner alone
+     * while saving, otherwise "Update Prediction" or "Submit Prediction".
+     */
+    fun submitButton(isVoting: Boolean, isRemoving: Boolean, hasSubmittedVote: Boolean): SubmitButtonContent = when {
+        isRemoving -> SubmitButtonContent.Spinner(PickRemovalText.REMOVING_BUTTON)
+        isVoting -> SubmitButtonContent.Spinner(null)
+        else -> SubmitButtonContent.Label(if (hasSubmittedVote) "Update Prediction" else "Submit Prediction")
+    }
+
+    /** The "Pick removed" notice shows after a removal until the user picks another nominee. */
+    fun showsPickRemovedNotice(justRemoved: Boolean, selectedId: String?): Boolean =
+        justRemoved && selectedId == null
+
+    /** Whether a tile shows the removing spinner: its pick is being removed, and it is not a winner. */
+    fun showsRemovingOverlay(isRemoving: Boolean, isPicked: Boolean, isWinner: Boolean): Boolean =
+        isRemoving && isPicked && !isWinner
+}

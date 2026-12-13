@@ -26,6 +26,7 @@ data class CeremonyDetailUiState(
     val hasAnyCompetition: Boolean = false,  // User is in at least one non-inactive competition for this ceremony
     val openCompetitionCount: Int = 0,  // Number of open competitions for this ceremony
     val isVoting: Boolean = false,
+    val removingCategoryId: String? = null,  // The category whose submitted pick is being removed (isVoting is also true)
     val voteSuccess: Boolean = false
 )
 
@@ -181,11 +182,13 @@ class CeremonyDetailViewModel @Inject constructor(
     /**
      * Removes the submitted pick for [categoryId], then calls [onSuccess] once Firestore shows it
      * gone (or after 5 seconds, since the backend call already succeeded). [CeremonyDetailUiState.isVoting]
-     * stays true throughout, so taps are ignored until the removal is confirmed.
+     * stays true and [CeremonyDetailUiState.removingCategoryId] names the category throughout, so taps
+     * are ignored and its sheet shows "Removing your pick…" until the removal is confirmed. The sheet
+     * stays open afterwards.
      */
     fun removeCeremonyVote(categoryId: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isVoting = true, error = null) }
+            _uiState.update { it.copy(isVoting = true, removingCategoryId = categoryId, error = null) }
             try {
                 ceremonyRepository.removeCeremonyVote(ceremonyYear, categoryId)
 
@@ -195,11 +198,11 @@ class CeremonyDetailViewModel @Inject constructor(
                 }
 
                 // Drop the vote locally straight away; the live votes listener agrees shortly after.
-                _uiState.update { state -> state.copy(votes = state.votes - categoryId, isVoting = false) }
+                _uiState.update { state -> state.copy(votes = state.votes - categoryId, isVoting = false, removingCategoryId = null) }
 
                 onSuccess()
             } catch (e: Exception) {
-                _uiState.update { it.copy(isVoting = false, error = e.message) }
+                _uiState.update { it.copy(isVoting = false, removingCategoryId = null, error = e.message) }
             }
         }
     }

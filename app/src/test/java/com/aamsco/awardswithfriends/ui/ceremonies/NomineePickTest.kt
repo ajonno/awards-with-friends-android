@@ -366,4 +366,81 @@ class NomineePickTest {
         assertEquals(emptySet<String>(), card)
         assertEquals(emptySet<String>(), dimmed)
     }
+
+    // --- Removing a submitted pick (PickSheet) ---
+
+    @Test
+    fun `submit button shows the label, a spinner, or the removing text`() {
+        // Columns: name, isVoting, isRemoving, hasSubmittedVote, expected
+        data class ButtonCase(
+            val name: String,
+            val isVoting: Boolean,
+            val isRemoving: Boolean,
+            val hasSubmittedVote: Boolean,
+            val expected: SubmitButtonContent
+        )
+        val cases = listOf(
+            ButtonCase("no vote yet", false, false, false, SubmitButtonContent.Label("Submit Prediction")),
+            ButtonCase("has a vote", false, false, true, SubmitButtonContent.Label("Update Prediction")),
+            ButtonCase("saving", true, false, true, SubmitButtonContent.Spinner(null)),
+            ButtonCase("removing while saving", true, true, true, SubmitButtonContent.Spinner("Removing your pick…")),
+            ButtonCase("removing", false, true, true, SubmitButtonContent.Spinner("Removing your pick…"))
+        )
+        for (case in cases) {
+            assertEquals(
+                case.name,
+                case.expected,
+                PickSheet.submitButton(
+                    isVoting = case.isVoting,
+                    isRemoving = case.isRemoving,
+                    hasSubmittedVote = case.hasSubmittedVote
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `the pick removed notice shows only after a removal with no new pick`() {
+        assertTrue(PickSheet.showsPickRemovedNotice(justRemoved = true, selectedId = null))
+        assertFalse(PickSheet.showsPickRemovedNotice(justRemoved = true, selectedId = "n2"))
+        assertFalse(PickSheet.showsPickRemovedNotice(justRemoved = false, selectedId = null))
+        assertFalse(PickSheet.showsPickRemovedNotice(justRemoved = false, selectedId = "n2"))
+    }
+
+    @Test
+    fun `the removing overlay shows only on a picked tile that is not a winner`() {
+        // Columns: name, isRemoving, isPicked, isWinner, expected
+        data class OverlayCase(
+            val name: String,
+            val isRemoving: Boolean,
+            val isPicked: Boolean,
+            val isWinner: Boolean,
+            val expected: Boolean
+        )
+        val cases = listOf(
+            OverlayCase("the pick being removed", true, true, false, true),
+            OverlayCase("not removing", false, true, false, false),
+            OverlayCase("removing, but this tile is not the pick", true, false, false, false),
+            OverlayCase("removing, but this tile is a winner", true, false, true, false),
+            OverlayCase("removing a winning pick", true, true, true, false)
+        )
+        for (case in cases) {
+            assertEquals(
+                case.name,
+                case.expected,
+                PickSheet.showsRemovingOverlay(
+                    isRemoving = case.isRemoving,
+                    isPicked = case.isPicked,
+                    isWinner = case.isWinner
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `removal wording matches iOS`() {
+        assertEquals("Removing your pick", PickRemovalText.REMOVING_SUBTITLE)
+        assertEquals("Removing your pick…", PickRemovalText.REMOVING_BUTTON)
+        assertEquals("Pick removed. You can choose another nominee.", PickRemovalText.REMOVED_NOTICE)
+    }
 }

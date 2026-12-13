@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +90,13 @@ object NomineeGridMetrics {
 
     /** Alpha of a faded tile's poster ([NomineeTileFade.isDimmed]). */
     const val DimmedPosterAlpha = 0.4f
+
+    /** Alpha of the poster whose pick is being removed, under the spinner. */
+    const val RemovingPosterAlpha = 0.55f
+
+    /** Alpha of the pick card's green borders while the pick is being removed. */
+    const val RemovingBorderAlpha = 0.5f
+
     val PickBadgeSize = 28.dp
     val PickBadgeInset = 6.dp
 
@@ -168,6 +176,8 @@ internal fun lockedOrange(): Color =
  *   3 dp poster border, a tick badge, and the title and subtitle in [pickTextColor].
  * - When another nominee is the pick ([isDimmed]), the poster fades to 40% and the title turns
  *   onSurfaceVariant. The tile can still be tapped.
+ * - While the pick is being removed ([isRemoving]), its poster dims under a spinner, its
+ *   borders fade, its play button hides and its subtitle reads "Removing your pick".
  * - The winner keeps the existing gold treatment (gold-tinted tile and "Winner" badge).
  * - The whole tile is one accessibility node: "Selected" when picked, "Winner" when it won, and
  *   an action label describing what a tap does. A tap that would do nothing has no action.
@@ -183,15 +193,22 @@ fun NomineePosterTile(
     onPlayTrailer: (() -> Unit)?,
     modifier: Modifier = Modifier,
     playButtonPlacement: PlayButtonPlacement = PlayButtonPlacement.CORNER,
-    isDimmed: Boolean = false
+    isDimmed: Boolean = false,
+    isRemoving: Boolean = false
 ) {
     val posterShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius)
     val tileShape = RoundedCornerShape(NomineeGridMetrics.PosterCornerRadius + 4.dp)
     val green = pickGreen()
     // The pick card is for the pick only; a winner keeps its gold treatment.
     val showsPickCard = isPicked && !isWinner
+    val showsRemovingOverlay = PickSheet.showsRemovingOverlay(isRemoving, isPicked, isWinner)
+    val pickBorderColor = if (showsRemovingOverlay) green.copy(alpha = NomineeGridMetrics.RemovingBorderAlpha) else green
     val posterAlpha by animateFloatAsState(
-        targetValue = if (isDimmed) NomineeGridMetrics.DimmedPosterAlpha else 1f,
+        targetValue = when {
+            isDimmed -> NomineeGridMetrics.DimmedPosterAlpha
+            showsRemovingOverlay -> NomineeGridMetrics.RemovingPosterAlpha
+            else -> 1f
+        },
         animationSpec = tween(durationMillis = 200),
         label = "posterAlpha"
     )
@@ -216,7 +233,7 @@ fun NomineePosterTile(
                 if (showsPickCard) {
                     Modifier
                         .background(pickCardFill())
-                        .border(NomineeGridMetrics.PickCardBorderWidth, green, tileShape)
+                        .border(NomineeGridMetrics.PickCardBorderWidth, pickBorderColor, tileShape)
                 } else {
                     Modifier
                 }
@@ -233,6 +250,7 @@ fun NomineePosterTile(
                 // and decided tiles are not each read out as "Not selected".
                 if (isPicked || tapEffect != PickTapEffect.NONE) selected = isPicked
                 when {
+                    showsRemovingOverlay -> stateDescription = PickRemovalText.REMOVING_SUBTITLE
                     isPicked -> stateDescription = NomineePosterA11y.STATE_SELECTED
                     isWinner -> stateDescription = NomineePosterA11y.STATE_WINNER
                 }
@@ -255,7 +273,7 @@ fun NomineePosterTile(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .border(NomineeGridMetrics.PickBorderWidth, green, posterShape)
+                        .border(NomineeGridMetrics.PickBorderWidth, pickBorderColor, posterShape)
                 )
                 Box(
                     modifier = Modifier
@@ -274,7 +292,27 @@ fun NomineePosterTile(
                 }
             }
 
-            if (onPlayTrailer != null) {
+            if (showsRemovingOverlay) {
+                // A spinner over the poster: white on 60% black, 5.7:1 or more over any poster.
+                // The tile's state description already says "Removing your pick", so it is hidden
+                // from TalkBack.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                        .padding(12.dp)
+                        .clearAndSetSemantics {},
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = Color.White,
+                        strokeWidth = 2.5.dp
+                    )
+                }
+            }
+
+            if (onPlayTrailer != null && !showsRemovingOverlay) {
                 val centred = playButtonPlacement == PlayButtonPlacement.CENTER
                 IconButton(
                     onClick = onPlayTrailer,
@@ -323,7 +361,7 @@ fun NomineePosterTile(
                 else -> MaterialTheme.colorScheme.onSurface
             }
         )
-        nominee.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
+        (if (showsRemovingOverlay) PickRemovalText.REMOVING_SUBTITLE else nominee.subtitle?.takeIf { it.isNotBlank() })?.let { subtitle ->
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,

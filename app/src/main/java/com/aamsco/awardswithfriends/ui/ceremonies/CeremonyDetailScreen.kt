@@ -21,7 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,6 +85,13 @@ fun CeremonyDetailScreen(
         }
     }
 
+    // The category whose pick was just removed. Its sheet stays open with a "Pick removed" notice.
+    var pickRemovedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Forget the removal once its sheet closes or another category's sheet opens, however that happens.
+    LaunchedEffect(selectedCategoryId) {
+        if (pickRemovedCategoryId != selectedCategoryId) pickRemovedCategoryId = null
+    }
+
     // Bottom sheet for category details
     selectedCategory?.let { category ->
         CategoryBottomSheet(
@@ -90,9 +99,15 @@ fun CeremonyDetailScreen(
             currentVote = activeVotes[category.id],
             canVote = uiState.openCompetitionCount > 0,
             isVoting = uiState.isVoting,
+            isRemoving = uiState.removingCategoryId == category.id,
+            justRemovedPick = pickRemovedCategoryId == category.id,
             sheetState = sheetState,
-            onDismiss = { selectedCategoryId = null },
+            onDismiss = {
+                selectedCategoryId = null
+                pickRemovedCategoryId = null
+            },
             onNavigateToCompetitions = {
+                pickRemovedCategoryId = null
                 selectedCategoryId = null
                 onNavigateToCompetitions()
             },
@@ -106,7 +121,8 @@ fun CeremonyDetailScreen(
             onRemoveVote = {
                 viewModel.removeCeremonyVote(
                     categoryId = category.id,
-                    onSuccess = { selectedCategoryId = null }
+                    // Show the notice only if this category's sheet is still open.
+                    onSuccess = { if (selectedCategoryId == category.id) pickRemovedCategoryId = category.id }
                 )
             }
         )
@@ -261,6 +277,8 @@ private fun CategoryBottomSheet(
     currentVote: Vote?,
     canVote: Boolean,
     isVoting: Boolean,
+    isRemoving: Boolean = false,
+    justRemovedPick: Boolean = false,
     sheetState: SheetState,
     onDismiss: () -> Unit,
     onNavigateToCompetitions: () -> Unit,
@@ -345,6 +363,8 @@ private fun CategoryBottomSheet(
             pick = pick,
             canVote = canVote,
             isVoting = isVoting,
+            isRemoving = isRemoving,
+            justRemovedPick = justRemovedPick,
             onTapNominee = onTapNominee,
             onDone = requestDismiss,
             onNavigateToCompetitions = onNavigateToCompetitions,
@@ -434,7 +454,9 @@ internal fun CategorySheetContent(
     onNavigateToCompetitions: () -> Unit,
     onSubmit: () -> Unit,
     onPlayTrailer: (youTubeId: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRemoving: Boolean = false,
+    justRemovedPick: Boolean = false
 ) {
     val votingEnabled = isVotingEnabled(category, canVote)
     val tapsEnabled = areTapsEnabled(category, canVote, isVoting)
@@ -523,6 +545,13 @@ internal fun CategorySheetContent(
                 }
             }
 
+            // Pick removed: the sheet stays open so the user can choose again.
+            if (PickSheet.showsPickRemovedNotice(justRemovedPick, pick.selectedId)) {
+                fullWidthItem(key = "section:pick-removed") {
+                    PickRemovedNotice()
+                }
+            }
+
             // Nominees section header
             fullWidthItem(key = "section:nominees-header") {
                 Text(
@@ -562,7 +591,8 @@ internal fun CategorySheetContent(
                             isPicked = displayedPickId == nominee.id,
                             isWinner = nominee.id in correctNomineeIds,
                             gridShowsPick = gridShowsPick
-                        )
+                        ),
+                        isRemoving = isRemoving
                     )
                 }
             }
@@ -586,17 +616,39 @@ internal fun CategorySheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
-                        enabled = pick.hasChanges && !isVoting
-                    ) {
-                        if (isVoting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
+                        enabled = pick.hasChanges && !isVoting,
+                        // While removing, the label is the progress message: keep it readable
+                        // (a disabled button's text is otherwise drawn faint).
+                        colors = if (isRemoving) {
+                            ButtonDefaults.buttonColors(
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurface
                             )
                         } else {
-                            Text(
-                                text = if (pick.submittedId != null) "Update Prediction" else "Submit Prediction",
+                            ButtonDefaults.buttonColors()
+                        }
+                    ) {
+                        when (val content = PickSheet.submitButton(isVoting, isRemoving, hasSubmittedVote = pick.submittedId != null)) {
+                            is SubmitButtonContent.Spinner -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = if (content.label != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                content.label?.let { label ->
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                    )
+                                }
+                            }
+                            is SubmitButtonContent.Label -> Text(
+                                text = content.text,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -713,5 +765,27 @@ private fun JoinCompetitionCard(onNavigateToCompetitions: () -> Unit) {
                 Text("Go to Competitions")
             }
         }
+    }
+}
+
+/** Shown in the sheet after the submitted pick is removed; TalkBack reads it when it appears. */
+@Composable
+private fun PickRemovedNotice() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = pickGreen()
+        )
+        Text(
+            text = PickRemovalText.REMOVED_NOTICE,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -82,7 +83,9 @@ class RemoveSubmittedPickTest {
     private fun renderSheet(
         category: Category,
         pick: NomineePick,
-        onTapNominee: (nomineeId: String) -> Unit
+        onTapNominee: (nomineeId: String) -> Unit,
+        isRemoving: Boolean = false,
+        justRemovedPick: Boolean = false
     ) {
         composeRule.setContent {
             AwardsWithFriendsTheme(darkTheme = false) {
@@ -92,6 +95,8 @@ class RemoveSubmittedPickTest {
                         pick = pick,
                         canVote = true,
                         isVoting = false,
+                        isRemoving = isRemoving,
+                        justRemovedPick = justRemovedPick,
                         onTapNominee = onTapNominee,
                         onDone = {},
                         onNavigateToCompetitions = {},
@@ -208,5 +213,65 @@ class RemoveSubmittedPickTest {
             onTapNominee = {}
         )
         assertEquals(NomineePosterA11y.ACTION_PICK, clickLabel("Glass Orchard"))
+    }
+
+    // --- Removing in progress, and the sheet after removal ---
+
+    @Test
+    fun removingShowsProgressOnTheTileAndButton() {
+        renderSheet(
+            category = category,
+            pick = NomineePick(submittedId = "n1"),
+            onTapNominee = {},
+            isRemoving = true
+        )
+        composeRule.onNodeWithText("Removing your pick…").assertExists()
+        tile("Paper Harbour").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Removing your pick")
+        )
+    }
+
+    @Test
+    fun notRemovingShowsNoRemovingText() {
+        renderSheet(
+            category = category,
+            pick = NomineePick(submittedId = "n1"),
+            onTapNominee = {}
+        )
+        composeRule.onNodeWithText("Removing your pick…").assertDoesNotExist()
+        composeRule.onNodeWithText("Removing your pick").assertDoesNotExist()
+    }
+
+    @Test
+    fun afterRemovalTheNoticeShowsAndTheSheetOffersPicks() {
+        renderSheet(
+            category = category,
+            pick = NomineePick(submittedId = null),
+            onTapNominee = {},
+            justRemovedPick = true
+        )
+        composeRule.onNodeWithText("Pick removed. You can choose another nominee.").assertExists()
+        assertEquals(NomineePosterA11y.ACTION_PICK, clickLabel("Glass Orchard"))
+    }
+
+    @Test
+    fun noticeHidesOnceANewNomineeIsPicked() {
+        renderSheet(
+            category = category,
+            pick = NomineePick(submittedId = null, rawDraftId = "n2"),
+            onTapNominee = {},
+            justRemovedPick = true
+        )
+        composeRule.onNodeWithText("Pick removed. You can choose another nominee.").assertDoesNotExist()
+    }
+
+    @Test
+    fun noNoticeWithoutARemoval() {
+        renderSheet(
+            category = category,
+            pick = NomineePick(submittedId = null),
+            onTapNominee = {}
+        )
+        composeRule.onNodeWithText("Pick removed. You can choose another nominee.").assertDoesNotExist()
     }
 }
