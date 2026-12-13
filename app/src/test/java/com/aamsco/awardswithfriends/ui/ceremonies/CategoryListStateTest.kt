@@ -141,8 +141,8 @@ class CategoryListStateTest {
         assertEquals(CategoryStatusTone.ORANGE, CategoryListLogic.tone(CategoryListStatus.LOCKED_PICKED))
         assertEquals(CategoryStatusGlyph.LOCK, CategoryListLogic.glyph(CategoryListStatus.LOCKED_PICKED))
 
-        assertEquals("No pick", CategoryListLogic.pillLabel(CategoryListStatus.LOCKED_NO_PICK))
-        assertEquals(CategoryStatusTone.GREY, CategoryListLogic.tone(CategoryListStatus.LOCKED_NO_PICK))
+        assertEquals("Locked", CategoryListLogic.pillLabel(CategoryListStatus.LOCKED_NO_PICK))
+        assertEquals(CategoryStatusTone.ORANGE, CategoryListLogic.tone(CategoryListStatus.LOCKED_NO_PICK))
         assertEquals(CategoryStatusGlyph.LOCK, CategoryListLogic.glyph(CategoryListStatus.LOCKED_NO_PICK))
 
         assertEquals("Correct", CategoryListLogic.pillLabel(CategoryListStatus.CORRECT))
@@ -244,6 +244,30 @@ class CategoryListStateTest {
     }
 
     @Test
+    fun `a locked row with no pick says locked and no pick made`() {
+        val row = CategoryRowState.from(item(locked = true), inComp)
+        assertEquals(CategoryListStatus.LOCKED_NO_PICK, row.status)
+        assertEquals("Locked", row.pillLabel)
+        assertEquals(CategoryStatusTone.ORANGE, row.tone)
+        assertEquals(CategoryStatusGlyph.LOCK, row.glyph)
+        assertEquals("No pick made", row.line)
+        assertNull(row.detail)
+        assertEquals(CategoryPosterContent.Empty, row.poster)
+        assertEquals("Best Motion Picture – Drama, Locked, No pick made", row.accessibilityLabel)
+
+        val closed = CategoryRowState.from(item(), closedComp)
+        assertEquals(CategoryListStatus.LOCKED_NO_PICK, closed.status)
+        assertEquals("Locked", closed.pillLabel)
+        assertEquals("No pick made", closed.line)
+
+        val outside = CategoryRowState.from(item(locked = true), noComp)
+        assertEquals(CategoryListStatus.LOCKED, outside.status)
+        assertEquals("Locked", outside.pillLabel)
+        assertEquals(CategoryStatusTone.GREY, outside.tone)
+        assertEquals("4 nominees", outside.line)
+    }
+
+    @Test
     fun `image url must be a non empty http or https url`() {
         assertNull(CategoryListLogic.imageUrl(Nominee(imageUrl = "ftp://x/y.jpg")))
         assertNull(CategoryListLogic.imageUrl(Nominee(imageUrl = "   ")))
@@ -318,6 +342,43 @@ class CategoryListStateTest {
         assertEquals(0, CategoryListLogic.count(CategoryListFilter.PICKED, seven, noComp))
         assertEquals(2, CategoryListLogic.count(CategoryListFilter.LOCKED, seven, noComp))
         assertEquals(3, CategoryListLogic.count(CategoryListFilter.RESULTS, seven, noComp))
+    }
+
+    @Test
+    fun `filter counts follow the search query`() {
+        val items = listOf(
+            item("p1", name = "Best Motion Picture – Drama", voted = "hamnet"),
+            item("p2", name = "Best Male Actor in a Motion Picture – Drama", voted = "hamnet"),
+            item("p3", name = "Best Female Actor in a Motion Picture – Drama", voted = "sinners"),
+            item("p4", name = "Best Motion Picture – Musical or Comedy", voted = "sinners"),
+            item("t1", name = "Best Supporting Female Actor"),
+            item("l1", name = "Best Director", locked = true)
+        )
+
+        assertEquals(4, CategoryListLogic.count(CategoryListFilter.PICKED, items, inComp))
+        assertEquals(4, CategoryListLogic.count(CategoryListFilter.PICKED, items, inComp, ""))
+        assertEquals(2, CategoryListLogic.count(CategoryListFilter.PICKED, items, inComp, "actor"))
+        assertEquals(3, CategoryListLogic.count(CategoryListFilter.ALL, items, inComp, "actor"))
+        assertEquals(1, CategoryListLogic.count(CategoryListFilter.TO_PICK, items, inComp, "actor"))
+        assertEquals(0, CategoryListLogic.count(CategoryListFilter.LOCKED, items, inComp, "actor"))
+        assertEquals(1, CategoryListLogic.count(CategoryListFilter.LOCKED, items, inComp, "director"))
+        assertEquals(2, CategoryListLogic.count(CategoryListFilter.PICKED, items, inComp, "  ACTOR "))
+        assertEquals(6, CategoryListLogic.count(CategoryListFilter.ALL, items, inComp, "skarsgard"))
+
+        for (filter in CategoryListFilter.entries) {
+            assertEquals("filter $filter", 0, CategoryListLogic.count(filter, items, inComp, "zzz"))
+        }
+
+        for (filter in CategoryListFilter.entries) {
+            for (query in listOf("", "actor", "director", "zzz")) {
+                val expected = CategoryListLogic.visibleItems(items, filter, query, inComp).size
+                assertEquals(
+                    "filter $filter query '$query'",
+                    expected,
+                    CategoryListLogic.count(filter, items, inComp, query)
+                )
+            }
+        }
     }
 
     @Test

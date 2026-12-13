@@ -187,7 +187,7 @@ fun CeremonyDetailScreen(
             else -> {
                 val visibleItems = CategoryListLogic.visibleItems(listItems, listFilter, searchQuery, listContext)
                 val visibleFilters = CategoryListLogic.visibleFilters(listItems, listFilter, listContext)
-                val filterCounts = CategoryListFilter.entries.associateWith { CategoryListLogic.count(it, listItems, listContext) }
+                val filterCounts = CategoryListFilter.entries.associateWith { CategoryListLogic.count(it, listItems, listContext, searchQuery) }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()

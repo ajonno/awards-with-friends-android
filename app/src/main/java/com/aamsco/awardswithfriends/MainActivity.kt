@@ -12,20 +12,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -193,10 +191,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (BuildConfig.IS_DEV_ENV) {
-                        DevEnvironmentBanner()
+                        DevEnvironmentTint()
                     }
 
-                    // Last child so it draws above navigation, auth and the dev banner.
+                    // Last child so it draws above navigation, auth and the dev tint.
                     // Forced => full-screen blocker; Optional => once-per-launch dialog.
                     AppUpdateGate(
                         state = updateState,
@@ -311,17 +309,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Dev builds tint the status bar orange. The tint covers only the status bar inset, which never
+ * holds app controls, and has no click handling, so touches pass through to the app.
+ */
 @Composable
-private fun DevEnvironmentBanner() {
-    Text(
-        text = "${BuildConfig.ENVIRONMENT_LABEL} FIREBASE",
+private fun DevEnvironmentTint() {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .windowInsetsTopHeight(WindowInsets.statusBars)
             .background(Color(0xFFFF6B00))
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        color = Color.White,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold
     )
 }

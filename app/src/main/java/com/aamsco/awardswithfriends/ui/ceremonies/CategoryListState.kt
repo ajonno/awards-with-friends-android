@@ -93,8 +93,8 @@ data class CategoryRowState(
                     if (picked != null) "Your pick: ${picked.title}" else "Pick made"
                 CategoryListStatus.CORRECT, CategoryListStatus.INCORRECT, CategoryListStatus.DECIDED ->
                     CategoryListLogic.winnerText(winners)
-                CategoryListStatus.TO_PICK, CategoryListStatus.LOCKED_NO_PICK,
-                CategoryListStatus.OPEN, CategoryListStatus.LOCKED ->
+                CategoryListStatus.LOCKED_NO_PICK -> "No pick made"
+                CategoryListStatus.TO_PICK, CategoryListStatus.OPEN, CategoryListStatus.LOCKED ->
                     CategoryListLogic.nomineeCountText(item.nominees.size)
             }
 
@@ -226,7 +226,7 @@ object CategoryListLogic {
         CategoryListStatus.TO_PICK -> "To pick"
         CategoryListStatus.PICKED -> "Picked"
         CategoryListStatus.LOCKED_PICKED -> "Locked"
-        CategoryListStatus.LOCKED_NO_PICK -> "No pick"
+        CategoryListStatus.LOCKED_NO_PICK -> "Locked"
         CategoryListStatus.CORRECT -> "Correct"
         CategoryListStatus.INCORRECT -> "Incorrect"
         CategoryListStatus.DECIDED -> "Decided"
@@ -239,7 +239,7 @@ object CategoryListLogic {
         CategoryListStatus.TO_PICK -> CategoryStatusTone.BLUE
         CategoryListStatus.PICKED -> CategoryStatusTone.GREEN
         CategoryListStatus.LOCKED_PICKED -> CategoryStatusTone.ORANGE
-        CategoryListStatus.LOCKED_NO_PICK -> CategoryStatusTone.GREY
+        CategoryListStatus.LOCKED_NO_PICK -> CategoryStatusTone.ORANGE
         CategoryListStatus.CORRECT -> CategoryStatusTone.GOLD
         CategoryListStatus.INCORRECT -> CategoryStatusTone.RED
         CategoryListStatus.DECIDED -> CategoryStatusTone.GREY
@@ -327,9 +327,16 @@ object CategoryListLogic {
         }
     }
 
-    /** Returns how many items match the given filter in the context. */
-    fun count(filter: CategoryListFilter, items: List<CategoryListItem>, context: CategoryListContext): Int =
-        items.count { matches(filter, it, context) }
+    /**
+     * Returns how many items match the given filter and the search query, so a chip's count
+     * equals the rows it shows. An empty query counts every item under the filter.
+     */
+    fun count(
+        filter: CategoryListFilter,
+        items: List<CategoryListItem>,
+        context: CategoryListContext,
+        query: String = ""
+    ): Int = items.count { matches(filter, it, context) && matchesSearch(query, it) }
 
     /** Returns the filter chips to show, in declaration order, hiding empty ones. */
     fun visibleFilters(
