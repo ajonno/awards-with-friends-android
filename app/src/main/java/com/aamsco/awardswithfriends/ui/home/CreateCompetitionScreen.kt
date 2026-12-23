@@ -138,14 +138,14 @@ private fun FormContent(
                     value = uiState.name,
                     onValueChange = onNameChange,
                     label = { Text("Competition Name") },
-                    placeholder = { Text("e.g., Family Oscar Pool") },
+                    placeholder = { Text("e.g., Family Awards Pool") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Give your competition a fun name like \"Family Oscar Pool\" or \"Work Predictions\"",
+                    text = "Give your competition a fun name like \"Family Awards Pool\" or \"Work Predictions\"",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
